@@ -300,13 +300,16 @@ class App:
                 self.titulo(anterior.split(" · ", 1)[1] if " · " in anterior else None)
 
     # ---------- ações ----------
-    def external(self, cmd: List[str], sem_avisos: bool = False) -> int:
-        """Roda um programa fora do curses. sem_avisos descarta o stderr (avisos de bibliotecas
-        como ALSA/EGL embaralhavam a janela durante a prévia)."""
+    def external(self, cmd: List[str], log: Optional[str] = None) -> int:
+        """Roda um programa fora do curses. Com ``log``, o stderr vai para esse arquivo (avisos de
+        bibliotecas como ALSA/EGL embaralhavam a janela; o arquivo guarda o motivo de uma falha)."""
         curses.def_prog_mode()
         curses.endwin()
         try:
-            return subprocess.call(cmd, stderr=subprocess.DEVNULL if sem_avisos else None)
+            if log:
+                with open(log, "ab") as err:
+                    return subprocess.call(cmd, stderr=err)
+            return subprocess.call(cmd)
         except OSError as exc:
             self.msg = f"falha ao executar {cmd[0]}: {exc}"
             return 1
@@ -321,7 +324,10 @@ class App:
             return
         if shutil.which("mpv"):
             vo = ["--vo=drm"] if os.environ.get("TERM") == "linux" else []
-            self.external(["mpv", "--really-quiet", *vo, e.path], sem_avisos=True)
+            log = os.path.join(self.ws.path("Logs"), "mpv.log")
+            rc = self.external(["mpv", "--really-quiet", *vo, e.path], log=log)
+            if rc not in (0, 4):  # 4 = saiu pelo teclado (q/Esc)
+                self.msg = f"A prévia falhou (mpv saiu com {rc}); detalhes em Logs/mpv.log"
         elif shutil.which("ffplay"):
             self.external(["ffplay", "-autoexit", "-loglevel", "error", e.path])
         else:

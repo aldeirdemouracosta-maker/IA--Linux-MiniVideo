@@ -39,5 +39,5 @@ while kill -0 "$QPID" 2>/dev/null; do
     [ $(( $(date +%s) - inicio )) -gt "${TEMPO:-2400}" ] && { echo "testar-gui: tempo esgotado" >&2; break; }
     sleep 0.5
 done
-grep -a -o "GUI[:-][^\r]*" "$LOG" | grep -v "^GUI-FOTO"
+tr -d '\r' < "$LOG" | grep -a -o "GUI[:-].*" | grep -v "^GUI-FOTO"
 grep -a -q "GUI-FIM OK" "$LOG"

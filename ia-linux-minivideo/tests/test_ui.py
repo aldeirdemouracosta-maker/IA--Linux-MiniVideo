@@ -224,3 +224,21 @@ def test_tui_todas_as_teclas_abrem_e_voltam(ws_with_video, tmp_path):
         assert "clipe.mp4" in (tmp_path / "mpv.args").read_text()
     finally:
         t.close()
+
+
+def test_tui_previa_com_falha_avisa_e_guarda_o_motivo(ws_with_video, tmp_path):
+    """Se o mpv falha, a janela avisa e o motivo fica em Logs/mpv.log (sem sujar a tela)."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "mpv").write_text('#!/bin/sh\necho "vo: nenhuma saída de vídeo funcionou" >&2\nexit 2\n')
+    (fake / "mpv").chmod(0o755)
+    t = Tui(ws_with_video.root, cols=120, rows=32, env={"PATH": f"{fake}:{os.environ['PATH']}"})
+    try:
+        t.send(TAB)
+        t.send("p", 2.0)
+        assert t.wait_for("A prévia falhou (mpv saiu com 2)", 10), t.text()
+        assert "nenhuma saída de vídeo" not in t.text()
+        log = open(os.path.join(ws_with_video.path("Logs"), "mpv.log")).read()
+        assert "nenhuma saída de vídeo funcionou" in log
+    finally:
+        t.close()

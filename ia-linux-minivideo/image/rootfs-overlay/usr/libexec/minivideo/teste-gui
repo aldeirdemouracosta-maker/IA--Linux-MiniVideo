@@ -36,7 +36,7 @@ foca_mv() { xdotool windowactivate --sync "$MV" > /dev/null 2>&1 || xdotool wind
 
 # vídeo curto para P (prévia) e I (informações); criado antes da janela abrir
 if command -v ffmpeg > /dev/null && [ -d "$MINIVIDEO_HOME/Midia" ]; then
-    ffmpeg -v error -y -f lavfi -i testsrc2=size=320x180:rate=10 -f lavfi -i sine=frequency=300 -t 2 \
+    ffmpeg -v error -y -f lavfi -i testsrc2=size=320x180:rate=10 -f lavfi -i sine=frequency=300 -t 10 \
         -pix_fmt yuv420p -shortest "$MINIVIDEO_HOME/Midia/teste-gui.mp4" \
         && chown minivideo:minivideo "$MINIVIDEO_HOME/Midia/teste-gui.mp4" 2> /dev/null
 fi
@@ -78,6 +78,7 @@ if espera 90 xdotool search --onlyvisible --classname mpv; then
     foto "tecla-p-mpv"
 else
     falhou "tecla p: o mpv não abriu"
+    say "Logs/mpv.log:"; tail -15 "$MINIVIDEO_HOME/Logs/mpv.log" 2> /dev/null | sed 's/^/GUI:   /'
 fi
 killall mpv 2> /dev/null || pkill mpv 2> /dev/null
 sleep 2
@@ -148,8 +149,9 @@ if espera 60 sh -c '! pidof fluxbox'; then
     ok "menu \"Sair\": o Fluxbox encerrou"
     if [ -r /proc/cmdline ] && dmesg > /dev/null 2>&1 && grep -q "minivideo.teste.gui=1" /proc/cmdline; then
         sleep 3
-        linha=$(dmesg | grep "minivideo-sessao: interface gráfica encerrou" | tail -1)
-        s=$(echo "$linha" | sed -n 's/.*após \([0-9]*\) s.*/\1/p')
+        # o dmesg mostra letras acentuadas escapadas (gr\xc3\xa1fica): busca sem acentos
+        linha=$(dmesg | grep "minivideo-sessao: interface gr.*encerrou" | tail -1)
+        s=$(echo "$linha" | sed -n 's/.* \([0-9][0-9]*\) s *$/\1/p')
         if [ -n "$s" ] && [ "$s" -ge 15 ]; then
             ok "sessão: encerrou após $s s e voltou ao menu da sessão (sem marcar falha do Xorg)"
         else
