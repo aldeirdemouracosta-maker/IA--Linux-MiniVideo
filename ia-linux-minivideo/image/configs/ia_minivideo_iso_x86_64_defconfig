@@ -1,0 +1,211 @@
+# IA-Linux MiniVideo — ISO híbrido (CD/pendrive, BIOS legado e UEFI) para Xeon X79 + RX 580
+# Buildroot 2026.08. Duas camadas BR2_EXTERNAL:
+#   IA_LINUX      = IA Linux Minimal (kernel 6.18.52 e sua configuração, sem alteração)
+#   IA_MINIVIDEO  = esta pasta (vídeo, agentes, interface de pastas)
+# Uso: scripts/build-iso.sh (monta BR2_EXTERNAL com as duas camadas).
+
+# ---- CPU ----
+# corei7-avx = Sandy Bridge (-march=corei7-avx ≡ sandybridge no GCC: AVX sem
+# AVX2/FMA/F16C, conferido com "gcc -dM -E"). Roda no Xeon E5 v1 e v2 (X79) e em
+# qualquer CPU x86-64 mais nova (máquinas CUDA e APUs futuras). Usamos este
+# nome, e não BR2_x86_sandybridge, porque só ele tem alvo OpenBLAS
+# (SANDYBRIDGE) no Buildroot 2026.08 (OpenBLAS está desativado; ver abaixo). Obs.: na base, "BR2_X86_CPU_HAS_AVX=y"
+# não tem efeito — é símbolo oculto; quem define as instruções é a variante.
+BR2_x86_64=y
+BR2_x86_corei7_avx=y
+
+# ---- Cache de compilação (acelera recompilações; a CI guarda ~/.buildroot-ccache) ----
+BR2_CCACHE=y
+
+# ---- Toolchain ----
+BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
+BR2_TOOLCHAIN_BUILDROOT_CXX=y
+# (wchar já vem com glibc; BR2_TOOLCHAIN_BUILDROOT_WCHAR não existe para glibc)
+# libgomp: exigido pelos binários RIFE/Real-ESRGAN (ncnn usa OpenMP)
+BR2_GCC_ENABLE_OPENMP=y
+BR2_ENABLE_LOCALE=y
+BR2_GENERATE_LOCALE="C.UTF-8 pt_BR.UTF-8"
+# A limpeza de locales também apaga arquivos de /usr/share/X11/locale, inclusive o locale.alias
+# (C.UTF-8 -> en_US.UTF-8): o Xlib diz "locale not supported, locale set to C" e o xterm
+# mostra "PrÃ©via" (run 36111719695; reproduzido e corrigido aqui com a mesma limpeza)
+BR2_ENABLE_LOCALE_WHITELIST="C en_US en_US.UTF-8 pt_BR pt_BR.UTF-8 locale.alias compose.dir"
+
+# ---- Sistema ----
+BR2_TARGET_GENERIC_HOSTNAME="minivideo"
+BR2_TARGET_GENERIC_ISSUE="IA-Linux MiniVideo"
+BR2_INIT_BUSYBOX=y
+BR2_SYSTEM_BIN_SH_BUSYBOX=y
+BR2_SYSTEM_DHCP="eth0"
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/rootfs-overlay"
+BR2_ROOTFS_USERS_TABLES="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/users.txt"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/post-build.sh"
+# Refaz o ISO com uma segunda entrada de boot: GRUB EFI (ver bloco UEFI abaixo)
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/post-image.sh"
+
+# ---- Kernel: o mesmo do IA Linux Minimal + fragmento aditivo de vídeo ----
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.52"
+BR2_KERNEL_HEADERS_6_18=y
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_IA_LINUX_PATH)/kernel/config/ia_linux_x86_64.config"
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_IA_LINUX_PATH)/kernel/config/physical.fragment $(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/linux-minivideo.fragment"
+BR2_LINUX_KERNEL_BZIMAGE=y
+BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
+
+# ---- Firmware ----
+BR2_PACKAGE_LINUX_FIRMWARE=y
+BR2_PACKAGE_LINUX_FIRMWARE_AMDGPU=y
+BR2_PACKAGE_LINUX_FIRMWARE_RTL_8169=y
+BR2_PACKAGE_INTEL_MICROCODE=y
+# Wi-Fi: Intel 7260 → AX210, Qualcomm/Atheros, Realtek (rtw88, rtl8xxxu), MediaTek MT7921/7922
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_7260=y
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_7265D=y
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_8265=y
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_9XXX=y
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_22000=y
+BR2_PACKAGE_LINUX_FIRMWARE_IWLWIFI_6E=y
+BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_9271=y
+BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_10K_QCA9377=y
+BR2_PACKAGE_LINUX_FIRMWARE_ATHEROS_10K_QCA998X=y
+BR2_PACKAGE_LINUX_FIRMWARE_RTL_87XX=y
+BR2_PACKAGE_LINUX_FIRMWARE_RTL_88XX=y
+BR2_PACKAGE_LINUX_FIRMWARE_RTL_RTW88=y
+BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7601U=y
+BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7921=y
+BR2_PACKAGE_LINUX_FIRMWARE_MEDIATEK_MT7922=y
+BR2_PACKAGE_WIRELESS_REGDB=y
+BR2_PACKAGE_WPA_SUPPLICANT=y
+BR2_PACKAGE_WPA_SUPPLICANT_NL80211=y
+BR2_PACKAGE_WPA_SUPPLICANT_CLI=y
+BR2_PACKAGE_IW=y
+
+# ---- ISO híbrido (isolinux) ----
+BR2_TARGET_SYSLINUX=y
+BR2_TARGET_SYSLINUX_ISOLINUX=y
+# menu.c32 (menu do boot) e suas bibliotecas
+BR2_TARGET_SYSLINUX_C32="menu.c32 libutil.c32 libcom32.c32"
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_TARGET_ROOTFS_CPIO_GZIP=y
+BR2_TARGET_ROOTFS_ISO9660=y
+BR2_TARGET_ROOTFS_ISO9660_ISOLINUX=y
+BR2_TARGET_ROOTFS_ISO9660_BOOT_MENU="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/isolinux.cfg"
+BR2_TARGET_ROOTFS_ISO9660_INITRD=y
+BR2_TARGET_ROOTFS_ISO9660_HYBRID=y
+# Sistema no ISO como squashfs (zstd): o post-image.sh troca o initrd por um
+# initramfs mínimo que monta o squashfs com overlay na RAM e faz switch_root.
+# Economiza a RAM que o sistema inteiro descompactado ocupava.
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_ZSTD=y
+
+# ---- UEFI: GRUB EFI como segunda entrada El Torito (post-image.sh) ----
+# O modo "grub2" do Buildroot não gera ISO gravável em pendrive (o híbrido só
+# existe com isolinux). Então o isolinux continua no BIOS/legado e o
+# post-image.sh acrescenta o BOOTX64.EFI numa imagem FAT, com
+# -isohybrid-gpt-basdat: um só ISO para BIOS e UEFI, em CD e em pendrive.
+# O GRUB não é assinado: com Secure Boot ligado, desative-o no firmware.
+BR2_TARGET_GRUB2=y
+# BR2_TARGET_GRUB2_I386_PC is not set
+BR2_TARGET_GRUB2_X86_64_EFI=y
+BR2_TARGET_GRUB2_BUILTIN_MODULES_EFI="boot linux ext2 fat part_msdos part_gpt normal efi_gop efi_uga iso9660 search search_fs_file configfile echo test gzio all_video serial terminal"
+BR2_TARGET_GRUB2_BUILTIN_CONFIG_EFI="$(BR2_EXTERNAL_IA_MINIVIDEO_PATH)/board/minivideo/grub-efi-embutido.cfg"
+BR2_PACKAGE_HOST_XORRISO=y
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_MTOOLS=y
+
+# ---- GPU AMD: Vulkan RADV + VA-API (codificação H.264/HEVC na RX 580) ----
+BR2_PACKAGE_MESA3D=y
+BR2_PACKAGE_MESA3D_VULKAN_DRIVER_AMD=y
+BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_RADEONSI=y
+BR2_PACKAGE_MESA3D_GALLIUM_VA=y
+BR2_PACKAGE_LIBDRM=y
+BR2_PACKAGE_LIBVA=y
+BR2_PACKAGE_LIBVA_UTILS=y
+BR2_PACKAGE_VULKAN_LOADER=y
+BR2_PACKAGE_VULKAN_HEADERS=y
+BR2_PACKAGE_VULKAN_TOOLS=y
+
+# ---- Modo gráfico (entrada "Interface" do boot): Xorg + Fluxbox + PCManFM ----
+# RELRO parcial: com o RELRO completo (padrão, -z now) os drivers do Xorg não carregam,
+# porque usam símbolos de módulos que o servidor carrega depois (fbdevhw, glamoregl):
+# "modesetting_drv.so: undefined symbol: gbm_bo_get_offset" (run 36076562725).
+BR2_RELRO_PARTIAL=y
+# eudev: o libinput (mouse/teclado no Xorg) exige udev. O modo "Terminal" do boot
+# continua como antes; se o Xorg falhar, a sessão volta sozinha para o terminal.
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+BR2_PACKAGE_XORG7=y
+BR2_PACKAGE_XSERVER_XORG_SERVER=y
+BR2_PACKAGE_XSERVER_XORG_SERVER_MODULAR=y
+BR2_PACKAGE_XDRIVER_XF86_VIDEO_AMDGPU=y
+BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV=y
+BR2_PACKAGE_XDRIVER_XF86_INPUT_LIBINPUT=y
+BR2_PACKAGE_XAPP_XINIT=y
+BR2_PACKAGE_XAPP_XSETROOT=y
+BR2_PACKAGE_XAPP_XRANDR=y
+BR2_PACKAGE_XAPP_SETXKBMAP=y
+BR2_PACKAGE_XAPP_XDPYINFO=y
+BR2_PACKAGE_XFONT_FONT_MISC_MISC=y
+BR2_PACKAGE_XLIB_LIBXFT=y
+BR2_PACKAGE_DEJAVU=y
+# libglvnd: sem ele, GLX e VA-API (codificação na RX 580) são mutuamente exclusivos no Mesa
+BR2_PACKAGE_LIBGLVND=y
+BR2_PACKAGE_MESA3D_OPENGL_GLX=y
+BR2_PACKAGE_MESA3D_OPENGL_EGL=y
+BR2_PACKAGE_FLUXBOX=y
+BR2_PACKAGE_PCMANFM=y
+BR2_PACKAGE_ADWAITA_ICON_THEME=y
+BR2_PACKAGE_XTERM=y
+# xdotool: só o teste de interface da CI usa (minivideo.teste.gui=1); parado no uso normal
+BR2_PACKAGE_XDOTOOL=y
+
+# ---- Vídeo e áudio ----
+BR2_PACKAGE_FFMPEG=y
+BR2_PACKAGE_FFMPEG_GPL=y
+BR2_PACKAGE_FFMPEG_FFPROBE=y
+BR2_PACKAGE_FFMPEG_SWSCALE=y
+BR2_PACKAGE_X264=y
+BR2_PACKAGE_LAME=y
+BR2_PACKAGE_OPUS=y
+BR2_PACKAGE_LIBASS=y
+BR2_PACKAGE_MPV=y
+BR2_PACKAGE_ALSA_UTILS=y
+BR2_PACKAGE_ALSA_UTILS_AMIXER=y
+BR2_PACKAGE_ALSA_UTILS_APLAY=y
+BR2_PACKAGE_ALSA_UTILS_ALSAMIXER=y
+
+# ---- Agentes de IA ----
+# Coordenador (Qwen3 GGUF via llama-server, CPU ou Vulkan)
+BR2_PACKAGE_LLAMA_CPP=y
+BR2_PACKAGE_LLAMA_CPP_VULKAN=y
+BR2_PACKAGE_LLAMA_CPP_TOOLS=y
+# OpenBLAS (TARGET=SANDYBRIDGE, ou IVYBRIDGE-compatível na variante): acelera o
+# processamento do prompt na CPU AVX1. Sem Fortran ele sai só com CBLAS; o
+# external.mk ajusta o FindBLAS do llama.cpp (a falha do run 35984047266).
+BR2_PACKAGE_OPENBLAS=y
+# Transcritor, interpolador e upscaler (pacotes desta camada)
+BR2_PACKAGE_WHISPER_CPP=y
+BR2_PACKAGE_WHISPER_CPP_VULKAN=y
+BR2_PACKAGE_AUTO_EDITOR_BIN=y
+BR2_PACKAGE_RIFE_NCNN_VULKAN_BIN=y
+BR2_PACKAGE_REALESRGAN_NCNN_VULKAN_BIN=y
+# Interface de pastas, agentes, auditoria e Safety Guard
+BR2_PACKAGE_PYTHON3=y
+BR2_PACKAGE_PYTHON3_CURSES=y
+BR2_PACKAGE_NCURSES_WCHAR=y
+BR2_PACKAGE_MINIVIDEO_TOOLS=y
+
+# ---- Utilitários ----
+BR2_PACKAGE_KBD=y
+BR2_PACKAGE_UTIL_LINUX=y
+BR2_PACKAGE_UTIL_LINUX_BINARIES=y
+# wipefs tem opção própria (fora do conjunto básico): usado pelo minivideo-preparar-disco
+BR2_PACKAGE_UTIL_LINUX_WIPEFS=y
+BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_PCIUTILS=y
+BR2_PACKAGE_OPENSSL=y
+# binário openssl: confere a assinatura Ed25519 do SHA256SUMS dos ISOs novos (tecla U)
+BR2_PACKAGE_LIBOPENSSL_BIN=y
+BR2_PACKAGE_CA_CERTIFICATES=y
+# curl para baixar modelos; com libcurl o llama.cpp também baixa GGUF sozinho
+BR2_PACKAGE_LIBCURL=y
+BR2_PACKAGE_LIBCURL_CURL=y

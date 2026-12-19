@@ -1,0 +1,258 @@
+name: MiniVideo - ISO
+
+# Compila o ISO do IA-Linux MiniVideo (Buildroot 2026.08 + kernel do IA Linux
+# Minimal) e dá boot nele no QEMU: autoteste pelo initramfs mínimo + squashfs
+# (com um disco SATA vazio que vira MV_DADOS), isolinux (BIOS, captura de tela)
+# e GRUB EFI (OVMF, como pendrive e como CD). QEMU NÃO valida RX 580, Vulkan
+# RADV, VA-API nem sensores.
+#
+# Tag minivideo-vX.Y.Z: compila as duas variantes de CPU e publica um Release
+# com SHA256SUMS assinado (Ed25519) quando o secret MINIVIDEO_ASSINATURA_CHAVE existe.
+on:
+  workflow_dispatch:
+    inputs:
+      variante:
+        description: "CPU: padrao (corei7-avx, E5 v1/v2) ou ivybridge (E5 v2+, F16C)"
+        type: choice
+        options: [padrao, ivybridge]
+        default: padrao
+  # Versão fixa: publicar um release com tag minivideo-v* na página Releases do GitHub
+  # (a tag também pode vir por push). As duas variantes são compiladas e anexadas a ele.
+  release:
+    types: [published]
+  push:
+    branches: ["**"]
+    tags: ["minivideo-v*"]   # o GitHub não aplica o filtro de caminhos a tags
+    paths:
+      - "ia-linux-minimal/**"
+      - "ia-linux-minivideo/image/**"
+      - "ia-linux-minivideo/src/**"
+      - ".github/workflows/minivideo-iso.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        variante: ${{ fromJSON(startsWith(github.ref, 'refs/tags/minivideo-v') && '["padrao","ivybridge"]' || format('["{0}"]', inputs.variante || 'padrao')) }}
+    defaults:
+      run:
+        shell: bash   # bash -eo pipefail: falha no meio de um pipe derruba o passo
+    env:
+      MINIVIDEO_WORK: /mnt/minivideo
+      BR2_DL_DIR: /mnt/minivideo/dl
+      MINIVIDEO_VARIANTE: ${{ matrix.variante }}
+    steps:
+      - uses: actions/checkout@v4   # a camada IA Linux Minimal vem no próprio repositório
+
+      - name: Caminhos da variante
+        run: |
+          if [ "$MINIVIDEO_VARIANTE" = padrao ]; then SUF=""; OUTD=output; CPU=SandyBridge
+          else SUF="-$MINIVIDEO_VARIANTE"; OUTD="output-$MINIVIDEO_VARIANTE"; CPU=IvyBridge; fi
+          {
+            echo "IMG=$MINIVIDEO_WORK/$OUTD/images"
+            echo "ISO=$MINIVIDEO_WORK/ia-linux-minivideo$SUF.iso"
+            echo "QEMU_CPU=$CPU"
+          } >> "$GITHUB_ENV"
+
+      - name: Espaço em disco e dependências do host
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p "$MINIVIDEO_WORK" && sudo chown "$USER" "$MINIVIDEO_WORK"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential git unzip rsync bc cpio file wget patch \
+               glslc libelf-dev libssl-dev python3 qemu-system-x86 ovmf imagemagick
+          df -h / /mnt
+
+      - name: Restaurar cache (downloads + ccache)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /mnt/minivideo/dl
+            ~/.buildroot-ccache
+          key: br-${{ matrix.variante }}-${{ github.run_id }}
+          restore-keys: |
+            br-${{ matrix.variante }}-
+            br-
+
+      - name: Configurar e validar opções
+        run: ia-linux-minivideo/image/scripts/build-iso.sh --so-configurar
+
+      - name: Compilar ISO
+        run: |
+          ia-linux-minivideo/image/scripts/build-iso.sh > "$MINIVIDEO_WORK/build.log" 2>&1 \
+            || { tail -300 "$MINIVIDEO_WORK/build.log"; exit 1; }
+          tail -20 "$MINIVIDEO_WORK/build.log"
+          ls -la "$IMG" "$ISO"
+
+      - name: Salvar cache (mesmo se o build falhar)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /mnt/minivideo/dl
+            ~/.buildroot-ccache
+          key: br-${{ matrix.variante }}-${{ github.run_id }}
+
+      - name: Boot no QEMU com autoteste (initramfs mínimo → squashfs do ISO)
+        run: |
+          ACCEL=""; [ -w /dev/kvm ] && ACCEL="-enable-kvm"
+          # disco SATA vazio: o autoteste prepara a partição MV_DADOS de verdade nele
+          truncate -s 9G "$MINIVIDEO_WORK/disco-teste.img"
+          timeout 1500 qemu-system-x86_64 $ACCEL -m 6G -smp 2 -cpu "$QEMU_CPU" -machine q35 -nographic -no-reboot \
+            -kernel "$IMG/bzImage" -initrd "$IMG/initrd-live.img" -cdrom "$ISO" \
+            -drive file="$MINIVIDEO_WORK/disco-teste.img",if=none,id=d0,format=raw -device ide-hd,drive=d0,bus=ide.0 \
+            -append "console=ttyS0,115200 minivideo.autoteste=1 minivideo.autoteste.disco=sda" \
+            | tee "$MINIVIDEO_WORK/serial.log" || true
+          rm -f "$MINIVIDEO_WORK/disco-teste.img"
+          grep -q "minivideo-live: raiz" "$MINIVIDEO_WORK/serial.log"
+          grep -q "AUTOTESTE: OK" "$MINIVIDEO_WORK/serial.log"
+
+      - name: Boot do ISO pelo isolinux (captura de tela)
+        run: |
+          ACCEL=""; [ -w /dev/kvm ] && ACCEL="-enable-kvm"
+          qemu-system-x86_64 $ACCEL -m 6G -smp 2 -cpu "$QEMU_CPU" -cdrom "$ISO" \
+            -boot d -vga std -display none -monitor unix:/tmp/qmon,server,nowait &
+          # 8 s: menu de boot; 150 e 300 s: interface gráfica (Xorg + Fluxbox + PCManFM; a VM não tem KVM)
+          for t in 8 150 300; do
+            sleep $(( t - ${ant:-0} )); ant=$t
+            python3 - "$MINIVIDEO_WORK/tela-$t.ppm" <<'PY'
+          import socket, sys, time
+          s = socket.socket(socket.AF_UNIX)
+          s.connect("/tmp/qmon")
+          s.sendall(f"screendump {sys.argv[1]}\n".encode())
+          time.sleep(2)
+          PY
+          done
+          kill %1 || true
+          for f in "$MINIVIDEO_WORK"/tela-*.ppm; do convert "$f" "${f%.ppm}.png"; done
+
+      # A mesma linha da entrada "1. Interface" (sem quiet) + console serial para ler o que a
+      # sessão registra no log do kernel; exige "Xorg iniciou" e captura a tela 30 s depois.
+      - name: Entrada Interface com console serial (sessão gráfica de verdade)
+        run: |
+          ACCEL=""; [ -w /dev/kvm ] && ACCEL="-enable-kvm"
+          LOG="$MINIVIDEO_WORK/interface-serial.log"; : > "$LOG"
+          qemu-system-x86_64 $ACCEL -m 6G -smp 2 -cpu "$QEMU_CPU" -vga std -display none \
+            -kernel "$IMG/bzImage" -initrd "$IMG/initrd-live.img" -cdrom "$ISO" \
+            -append "console=tty1 console=ttyS0,115200 loglevel=7 minivideo.modo=grafico" \
+            -serial "file:$LOG" -monitor unix:/tmp/qmon2,server,nowait &
+          QPID=$!; i=0
+          until grep -a -q "minivideo-sessao: Xorg iniciou" "$LOG" || [ "$i" -ge 480 ] || ! kill -0 "$QPID"; do
+            sleep 2; i=$((i + 2))
+          done
+          sleep 30
+          python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect("/tmp/qmon2"); s.sendall(f"screendump {sys.argv[1]}\n".encode()); time.sleep(2)' "$MINIVIDEO_WORK/interface.ppm" || true
+          kill "$QPID" || true
+          [ -f "$MINIVIDEO_WORK/interface.ppm" ] && convert "$MINIVIDEO_WORK/interface.ppm" "$MINIVIDEO_WORK/interface.png"
+          grep -a "minivideo-sessao:\|minivideo-live:" "$LOG" || true
+          grep -a -q "minivideo-sessao: Xorg iniciou" "$LOG"
+
+      # Clique a clique dentro do ISO (xdotool): teclas da janela MiniVideo, P (mpv), menu do clique
+      # direito, erros de propósito com discos (recusados sem apagar) e Sair; foto a cada passo.
+      - name: Teste da interface clique a clique (botões, menu, erros de propósito)
+        run: |
+          ia-linux-minivideo/image/scripts/testar-gui.sh "$IMG" "$ISO" "$MINIVIDEO_WORK/gui"
+
+      - name: Boot UEFI (OVMF) como pendrive e como CD
+        env:
+          MEM: 6G
+        run: |
+          S=ia-linux-minivideo/image/scripts/testar-uefi.sh
+          "$S" "$ISO" disco "$MINIVIDEO_WORK/uefi-disco.log"
+          "$S" "$ISO" cd "$MINIVIDEO_WORK/uefi-cd.log"
+
+      # O artefato só abre com login; o log do job dá para ler de qualquer lugar.
+      # Fim dos logs UEFI (sem códigos de terminal) e as capturas de tela em base64.
+      - name: Diagnóstico no log (UEFI e capturas)
+        if: always()
+        run: |
+          for f in "$MINIVIDEO_WORK"/uefi-*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $(basename "$f") (fim)"
+            sed -e 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$f" | tr -d '\r' | tr -s ' ' | grep -a -v '^ *$' | tail -60
+          done
+          for f in "$MINIVIDEO_WORK"/uefi-*.png "$MINIVIDEO_WORK"/interface.png "$MINIVIDEO_WORK"/tela-300.png \
+                   "$MINIVIDEO_WORK"/gui/gui-*.png; do
+            [ -f "$f" ] || continue
+            convert "$f" -resize 800x -colors 64 "$f.min.png"
+            echo "===== BASE64 $(basename "$f") INICIO"
+            base64 -w 0 "$f.min.png"; echo
+            echo "===== BASE64 $(basename "$f") FIM"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ia-linux-minivideo-iso-${{ matrix.variante }}
+          path: |
+            /mnt/minivideo/ia-linux-minivideo*.iso
+            /mnt/minivideo/ia-linux-minivideo*.iso.sha256
+            /mnt/minivideo/serial.log
+            /mnt/minivideo/uefi-*.log
+            /mnt/minivideo/uefi-*.png
+            /mnt/minivideo/build.log
+            /mnt/minivideo/tela-*.png
+            /mnt/minivideo/interface*
+            /mnt/minivideo/gui/
+            /mnt/minivideo/output*/.config
+          if-no-files-found: warn
+
+  release:
+    needs: iso
+    if: startsWith(github.ref, 'refs/tags/minivideo-v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ia-linux-minivideo-iso-*
+          merge-multiple: true
+          path: dist
+      - name: SHA256SUMS assinado
+        env:
+          CHAVE: ${{ secrets.MINIVIDEO_ASSINATURA_CHAVE }}
+        run: |
+          cd dist
+          ls -la
+          sha256sum ia-linux-minivideo*.iso > SHA256SUMS
+          cat SHA256SUMS
+          if [ -n "$CHAVE" ]; then
+            umask 077
+            printf '%s\n' "$CHAVE" > "$RUNNER_TEMP/chave.pem"
+            openssl pkeyutl -sign -inkey "$RUNNER_TEMP/chave.pem" -rawin -in SHA256SUMS -out SHA256SUMS.sig
+            rm -f "$RUNNER_TEMP/chave.pem"
+            PUB=../ia-linux-minivideo/image/rootfs-overlay/usr/share/minivideo/chave-publica.pem
+            if [ -f "$PUB" ]; then
+              openssl pkeyutl -verify -pubin -inkey "$PUB" -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+            else
+              echo "::warning::chave pública não está no repositório: o ISO não consegue conferir a assinatura"
+            fi
+          else
+            echo "::warning::secret MINIVIDEO_ASSINATURA_CHAVE ausente: release sem assinatura"
+          fi
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          ARQS=(ia-linux-minivideo*.iso SHA256SUMS)
+          [ -f SHA256SUMS.sig ] && ARQS+=(SHA256SUMS.sig)
+          NOTAS="ISO híbrido BIOS + UEFI (CD e pendrive). ia-linux-minivideo.iso: Xeon E5 v1/v2 e mais novas. ia-linux-minivideo-ivybridge.iso: E5 v2 ou mais nova (F16C). Conferir: sha256sum -c SHA256SUMS. Validação física na RX 580: ver docs/ISO.md."
+          # o release pode já existir (criado na página Releases): só anexa os arquivos
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${ARQS[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" "${ARQS[@]}" --repo "$GITHUB_REPOSITORY" \
+              --title "IA-Linux MiniVideo ${GITHUB_REF_NAME#minivideo-v}" --notes "$NOTAS"
+          fi

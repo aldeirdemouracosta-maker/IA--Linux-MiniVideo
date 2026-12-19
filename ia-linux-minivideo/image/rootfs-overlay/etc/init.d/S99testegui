@@ -1,0 +1,8 @@
+#!/bin/sh
+# S99testegui — só roda com "minivideo.teste.gui=1" na linha do kernel (CI/QEMU).
+# Testa a interface gráfica clique a clique (/usr/libexec/minivideo/teste-gui) e escreve o
+# resultado no console serial; a sessão normal (minivideo-sessao no tty1) sobe em paralelo.
+grep -q "minivideo.teste.gui=1" /proc/cmdline || exit 0
+[ "$1" = "start" ] || exit 0
+[ -c /dev/ttyS0 ] && SAIDA=/dev/ttyS0 || SAIDA=/dev/console
+/usr/libexec/minivideo/teste-gui > "$SAIDA" 2>&1 < /dev/null &

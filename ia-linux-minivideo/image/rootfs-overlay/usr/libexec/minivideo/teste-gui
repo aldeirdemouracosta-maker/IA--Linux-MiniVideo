@@ -1,0 +1,165 @@
+#!/bin/sh
+# teste-gui — teste da interface gráfica clique a clique (CI; também roda num X qualquer).
+# Usa a sessão de verdade (minivideo-sessao → Fluxbox, PCManFM, janela MiniVideo) e o xdotool:
+#   1. cada tecla da janela MiniVideo abre a sua tela (o nome da janela diz qual) e Esc volta;
+#   2. P abre o vídeo no mpv;
+#   3. cada item do menu do clique direito abre a sua janela;
+#   4. erros de propósito: preparar disco pequeno, o CD do sistema e confirmação errada são recusados
+#      sem apagar nada (só com minivideo.teste.gui.discos=<pequeno>,<grande> na linha do kernel);
+#   5. "Sair" encerra a sessão e o menu da sessão aparece.
+# Saída (no ISO vai para o serial): "GUI: ok|FALHOU <passo>", "GUI-FOTO <nome>" (quem chamou tira
+# a captura de tela nos 3 s seguintes) e, no fim, "GUI-FIM OK" ou "GUI-FIM FALHOU <n>".
+export DISPLAY="${DISPLAY:-:0}"
+[ -r /run/minivideo.env ] && . /run/minivideo.env
+MINIVIDEO_HOME="${MINIVIDEO_HOME:-/home/minivideo/MiniVideo}"
+falhas=0
+
+say() { echo "GUI: $*"; }
+ok() { say "ok $*"; }
+falhou() { say "FALHOU $*"; falhas=$((falhas + 1)); foto "falha-$(echo "$1" | tr -c 'a-z0-9\n' '-')"; }
+foto() { echo "GUI-FOTO $1"; sleep 3; }
+# espera <segundos> <comando...>: repete o comando até dar certo
+espera() { n=$1; shift; i=0; while [ "$i" -lt "$n" ]; do "$@" > /dev/null 2>&1 && return 0; sleep 1; i=$((i + 1)); done; return 1; }
+janelas() { xdotool search --onlyvisible "$@" 2>/dev/null | sort; }
+# xterm() <regex do nome>: janelas xterm visíveis cujo nome casa com a regex
+# (o xdotool search aceita um só padrão para todos os critérios)
+xterm() {
+    for w in $(xdotool search --onlyvisible --classname xterm 2> /dev/null); do
+        xdotool getwindowname "$w" 2> /dev/null | LC_ALL=C grep -qE "$1" && echo "$w"  # bytes: o xterm pode dar o nome em Latin-1
+    done | sort
+}
+tem_xterm() { [ -n "$(xterm "$1")" ]; }
+nome_mv() { xdotool getwindowname "$MV" 2>/dev/null; }
+titulo_e() { [ "$(nome_mv)" = "$1" ]; }
+tecla() { xdotool key --clearmodifiers "$@"; sleep 0.4; }
+foca_mv() { xdotool windowactivate --sync "$MV" > /dev/null 2>&1 || xdotool windowfocus --sync "$MV"; sleep 0.5; }
+
+# vídeo curto para P (prévia) e I (informações); criado antes da janela abrir
+if command -v ffmpeg > /dev/null && [ -d "$MINIVIDEO_HOME/Midia" ]; then
+    ffmpeg -v error -y -f lavfi -i testsrc2=size=320x180:rate=10 -f lavfi -i sine=frequency=300 -t 2 \
+        -pix_fmt yuv420p -shortest "$MINIVIDEO_HOME/Midia/teste-gui.mp4" \
+        && chown minivideo:minivideo "$MINIVIDEO_HOME/Midia/teste-gui.mp4" 2> /dev/null
+fi
+
+say "esperando a sessão gráfica (Fluxbox, PCManFM, MiniVideo)"
+if ! espera 400 tem_xterm '^MiniVideo'; then
+    falhou "sessão: janela MiniVideo não apareceu em 400 s"
+    echo "GUI-FIM FALHOU $falhas"; exit 1
+fi
+MV=$(xterm '^MiniVideo' | head -1)
+espera 60 xdotool search --onlyvisible --classname pcmanfm || falhou "sessão: PCManFM não abriu"
+sleep 5
+ok "sessão: janela MiniVideo e PCManFM abertas"
+foto "01-area-de-trabalho"
+
+# ---------- 1. teclas da janela MiniVideo ----------
+foca_mv
+tecla r  # relê a pasta (o vídeo de teste foi criado durante o boot)
+for par in "F1:Ajuda" "i:Informações" "a:Agentes" "c:Assistente de prompts" "u:Atualizações" \
+           "m:Modelos" "g:GPU" "d:Diagnóstico" "t:Terminal de prompt" "n:Nova pasta em Midia"; do
+    k=${par%%:*}; tela=${par#*:}
+    foca_mv
+    tecla Tab      # foco na lista de arquivos (teste-gui.mp4 selecionado), como no teste da interface
+    tecla "$k"
+    if espera 120 titulo_e "MiniVideo · $tela"; then
+        ok "tecla $k: abriu \"$tela\""
+        foto "tecla-$(echo "$k" | tr 'A-Z' 'a-z')"
+    else
+        falhou "tecla $k: esperava \"MiniVideo · $tela\", janela diz \"$(nome_mv)\""
+    fi
+    tecla Escape; tecla Escape; tecla Escape
+    espera 30 titulo_e "MiniVideo" || falhou "tecla $k: Esc não voltou à tela principal (\"$(nome_mv)\")"
+done
+
+# ---------- 2. P: prévia no mpv ----------
+foca_mv; tecla Tab; tecla p
+if espera 90 xdotool search --onlyvisible --classname mpv; then
+    ok "tecla p: o mpv abriu o vídeo"
+    foto "tecla-p-mpv"
+else
+    falhou "tecla p: o mpv não abriu"
+fi
+killall mpv 2> /dev/null || pkill mpv 2> /dev/null
+sleep 2
+
+# ---------- 3. menu do clique direito ----------
+# shellcheck disable=SC2046 # largura e altura em dois argumentos
+set -- $(xdotool getdisplaygeometry)
+W=$1; H=$2
+P=$(janelas --classname pcmanfm | head -1)
+[ -n "$P" ] && xdotool windowmove "$P" 0 $((H - 520)) && sleep 1
+menu() {  # menu <posição do item>: clique direito na área livre, setas e Enter
+    xdotool mousemove $((W - 40)) 40 click 3; sleep 1.5
+    i=0; while [ "$i" -lt "$1" ]; do xdotool key Down; sleep 0.2; i=$((i + 1)); done
+}
+# posição no menu (as linhas separadoras não contam), nome e janela esperada
+# critério: "x:<regex>" = janela xterm com esse nome; "c:<classe>" = classe da janela
+for item in "1|MiniVideo|x:^MiniVideo" "2|Arquivos|c:pcmanfm" "3|Terminal|x:^Terminal$" \
+            "4|Diagnóstico|x:^Diagn.{1,2}stico$" "5|Wi-Fi|x:^Wi-Fi$"; do
+    pos=${item%%|*}; resto=${item#*|}; nome=${resto%%|*}; crit=${resto#*|}
+    lista() { case "$crit" in x:*) xterm "${crit#x:}" ;; c:*) janelas --classname "${crit#c:}" ;; esac; }
+    antes=$(lista)
+    menu "$pos"
+    [ "$pos" = 1 ] && foto "menu-clique-direito"
+    xdotool key Return
+    novas=""
+    i=0; while [ "$i" -lt 60 ] && [ -z "$novas" ]; do
+        sleep 1; i=$((i + 1))
+        novas=$(lista | grep -vxF "$antes" 2> /dev/null || true)
+        [ -z "$antes" ] && novas=$(lista)
+    done
+    if [ -n "$novas" ]; then
+        ok "menu \"$nome\": abriu a janela"
+        foto "menu-$(echo "$nome" | tr 'A-ZóÓ' 'a-zoo' | tr -c 'a-z0-9\n' '-')"
+        for j in $novas; do xdotool windowclose "$j" 2> /dev/null || xdotool windowkill "$j" 2> /dev/null; done
+        sleep 1
+    else
+        falhou "menu \"$nome\": nenhuma janela nova em 60 s"
+        xdotool key Escape
+    fi
+done
+
+# ---------- 4. erros de propósito: nada pode ser apagado ----------
+DISCOS="$(sed -n 's/.*minivideo\.teste\.gui\.discos=\([a-z0-9,]*\).*/\1/p' /proc/cmdline 2> /dev/null)"
+if [ -n "$DISCOS" ]; then
+    PEQ=${DISCOS%%,*}; GRD=${DISCOS#*,}
+    recusa() {  # recusa <descrição> <motivo esperado> <disco conferido> <argumentos...>
+        desc=$1; motivo=$2; d=$3; shift 3
+        saida=$(minivideo-preparar-disco preparar "$@" < /dev/null 2>&1); rc=$?
+        if [ "$rc" -ne 0 ] && echo "$saida" | grep -q "$motivo" && [ ! -e "/dev/${d}1" ]; then
+            ok "erro de propósito: $desc foi recusado ($motivo) e nada foi apagado"
+        else
+            falhou "erro de propósito: $desc (rc=$rc): $(echo "$saida" | tail -2 | tr '\n' ' ')"
+        fi
+    }
+    recusa "disco de 1 GiB" "menor que 8 GiB" "$PEQ" "$PEQ" --confirmar "APAGAR $PEQ"
+    recusa "CD do sistema" "não é um disco inteiro" "$GRD" sr0 --confirmar "APAGAR sr0"
+    recusa "confirmação errada" "confirmação errada" "$GRD" "$GRD" --confirmar "APAGAR $PEQ"
+    recusa "sem terminal para confirmar" "confirmação errada" "$GRD" "$GRD"
+else
+    say "erros de propósito com discos: pulados (sem minivideo.teste.gui.discos)"
+fi
+
+# ---------- 5. Sair encerra a sessão ----------
+menu 8
+foto "menu-sair"
+xdotool key Return
+if espera 60 sh -c '! pidof fluxbox'; then
+    ok "menu \"Sair\": o Fluxbox encerrou"
+    if [ -r /proc/cmdline ] && dmesg > /dev/null 2>&1 && grep -q "minivideo.teste.gui=1" /proc/cmdline; then
+        sleep 3
+        linha=$(dmesg | grep "minivideo-sessao: interface gráfica encerrou" | tail -1)
+        s=$(echo "$linha" | sed -n 's/.*após \([0-9]*\) s.*/\1/p')
+        if [ -n "$s" ] && [ "$s" -ge 15 ]; then
+            ok "sessão: encerrou após $s s e voltou ao menu da sessão (sem marcar falha do Xorg)"
+        else
+            falhou "sessão: registro de encerramento inesperado: \"$linha\""
+        fi
+        sleep 3
+        foto "menu-da-sessao"
+    fi
+else
+    falhou "menu \"Sair\": o Fluxbox continua rodando"
+fi
+
+if [ "$falhas" -eq 0 ]; then echo "GUI-FIM OK"; else echo "GUI-FIM FALHOU $falhas"; fi
