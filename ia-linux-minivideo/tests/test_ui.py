@@ -120,7 +120,7 @@ def test_tui_executes_ffmpeg_job(ws_with_video):
         t.send("T", 0.8)
         t.send("limpe o áudio", 0.3)
         t.send(ENTER, 1.0)
-        assert t.wait_for("Entrada:")
+        assert t.wait_for("Entrada:"), t.text()
         assert "FISCAL DE HARDWARE" in t.text()
         t.send("e", 1.0)
         assert t.wait_for("Continuísta: aprovado", 60)
