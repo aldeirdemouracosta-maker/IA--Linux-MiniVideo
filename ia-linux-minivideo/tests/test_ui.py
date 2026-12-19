@@ -116,6 +116,7 @@ def test_tui_prompt_terminal_explains_before_running(ws_with_video):
 def test_tui_executes_ffmpeg_job(ws_with_video):
     t = Tui(ws_with_video.root)
     try:
+        assert t.wait_for("Q Sair")  # tecla antes da interface abrir se perde (CI mais lenta)
         t.send(TAB)
         t.send("T", 0.8)
         t.send("limpe o áudio", 0.3)

@@ -25,6 +25,8 @@ class Tui:
             os.execvp(sys.executable, [sys.executable, "-m", "minivideo_ui", "--workspace", workspace])
         self.pid, self.fd = pid, fd
         self.pump(1.5)
+        # teclas enviadas antes da interface desenhar podem se perder (CI mais lenta)
+        self.wait_for("Q Sair", 30)
 
     def pump(self, seconds=0.6, quiet=0.3):
         """Lê a saída por pelo menos ``seconds`` e até ficar ``quiet`` s sem dados."""
