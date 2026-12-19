@@ -1,0 +1,12 @@
+config BR2_PACKAGE_MINIVIDEO_GUARD
+	bool "minivideo-guard"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Hardware Safety Guard do IA-Linux MiniVideo, em Rust (guard-rs/).
+	  Só lê sensores (amdgpu pelo sysfs, NVIDIA pelo nvidia-smi) e age
+	  sobre o processo do job (pausar, retomar, encerrar); nunca altera
+	  clocks, voltagens, ventoinha ou firmware. Sem dependências externas.
+
+comment "minivideo-guard precisa de um toolchain com suporte a Rust"
+	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS

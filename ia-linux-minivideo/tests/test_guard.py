@@ -8,11 +8,16 @@ import time
 import pytest
 
 from conftest import make_polaris, set_temp
-from minivideo_guard import cli
+from minivideo_guard._rust import binario
 from minivideo_guard.actions import ActionDispatcher, CallbackJobControl, ProcessJobControl
 from minivideo_guard.monitor import GuardMonitor, JobLog
 from minivideo_guard.policy import (ATENCAO, CRITICO, NORMAL, PAUSAR, REDUZIR, GuardPolicy, load_config)
-from minivideo_guard.sensors import AmdgpuSysfsBackend, Reading, empty_metrics, parse_nvidia_smi_csv
+from minivideo_guard.sensors import AmdgpuSysfsBackend, Reading, empty_metrics
+
+
+def guard(*args):
+    """Roda o binário Rust minivideo-guard (a CLI do Safety Guard)."""
+    return subprocess.run([binario()] + list(args), capture_output=True, text=True, timeout=60)
 
 
 def reading(**metrics):
@@ -71,12 +76,6 @@ def test_sensor_layer_never_opens_for_writing(polaris, monkeypatch):
     monkeypatch.setattr(builtins, "open", guarded)
     b = AmdgpuSysfsBackend(os.path.join(root, "sys"))
     b.read(b.discover()[0])
-
-
-def test_nvidia_parser_handles_not_supported():
-    rows = parse_nvidia_smi_csv("0, 00000000:01:00.0, NVIDIA RTX 4060 Ti, 55, 30, 1200, 16380, 80.5, 165.0, [N/A], 2500, 9000\n")
-    assert rows[0]["name"] == "NVIDIA RTX 4060 Ti" and rows[0]["fan.speed"] is None
-    assert rows[0]["memory.total"] == "16380"
 
 
 # ---------------- política ----------------
@@ -230,12 +229,12 @@ def test_process_control_pause_resume_stop():
             proc.kill()
 
 
-def test_cli_run_stops_job_on_critical(tmp_path, capsys):
+def test_cli_run_stops_job_on_critical(tmp_path):
     root = str(tmp_path / "fake")
     make_polaris(root, temp=95)
-    code = cli.main(["run", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu",
+    code = guard(*["run", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu",
                      "--job-id", "quente", "--interval", "0.1", "--log-dir", str(tmp_path / "logs"),
-                     "--", sys.executable, "-c", "import time; time.sleep(30)"])
+                     "--", sys.executable, "-c", "import time; time.sleep(30)"]).returncode
     assert code == 3
     kinds = [json.loads(l)["tipo"] for l in open(tmp_path / "logs" / "quente.guard.jsonl")]
     assert kinds[0] == "inicio" and "acao" in kinds and kinds[-1] == "fim"
@@ -244,17 +243,42 @@ def test_cli_run_stops_job_on_critical(tmp_path, capsys):
 def test_cli_run_normal_job_returns_child_code(tmp_path):
     root = str(tmp_path / "fake")
     make_polaris(root, temp=50)
-    code = cli.main(["run", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu",
+    code = guard(*["run", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu",
                      "--job-id", "ok", "--interval", "0.05", "--log-dir", str(tmp_path / "logs"),
-                     "--", sys.executable, "-c", "import sys, time; time.sleep(0.3); sys.exit(7)"])
+                     "--", sys.executable, "-c", "import sys, time; time.sleep(0.3); sys.exit(7)"]).returncode
     assert code == 7
 
 
-def test_cli_detect_and_sample(polaris, capsys):
+def test_cli_detect_and_sample(polaris):
     root, _ = polaris
-    assert cli.main(["detect", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu"]) == 0
-    out = capsys.readouterr().out
-    assert "amdgpu:card0" in out and "temp_hotspot_c" in out
-    assert cli.main(["sample", "--json", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu"]) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert data[0]["metrics"]["temp_edge_c"] == 60.0
+    r = guard("detect", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu")
+    assert r.returncode == 0
+    assert "amdgpu:card0" in r.stdout and "temp_hotspot_c" in r.stdout
+    r = guard("sample", "--json", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu")
+    assert r.returncode == 0
+    assert json.loads(r.stdout)[0]["metrics"]["temp_edge_c"] == 60.0
+
+
+def test_cli_rejects_bad_config_and_unknown_option(tmp_path):
+    f = tmp_path / "ruim.json"
+    f.write_text('{"limites": {"temp_edge_c": {"atencao": 90, "reduzir": 80}}}')
+    r = guard("config", "--arquivo", str(f))
+    assert r.returncode == 2 and "crescentes" in r.stderr and "Traceback" not in r.stderr
+    assert guard("watch", "--nao-existe").returncode == 2
+
+
+def test_cli_watch_counts_and_logs(polaris, tmp_path):
+    root, _ = polaris
+    r = guard("watch", "--sysfs-root", os.path.join(root, "sys"), "--backend", "amdgpu", "--interval", "0",
+              "--count", "2", "--job-id", "w1", "--log-dir", str(tmp_path / "logs"))
+    assert r.returncode == 0 and r.stdout.count("nível=normal") == 2
+    kinds = [json.loads(l)["tipo"] for l in open(tmp_path / "logs" / "w1.guard.jsonl")]
+    assert kinds.count("amostra") == 2
+
+
+def test_python_module_runs_rust_binary():
+    src = os.path.join(os.path.dirname(__file__), "..", "src")
+    env = dict(os.environ, PYTHONPATH=src + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    r = subprocess.run([sys.executable, "-m", "minivideo_guard", "default-config"], capture_output=True, text=True,
+                       timeout=60, env=env)
+    assert r.returncode == 0 and json.loads(r.stdout)["sem_temperatura"] == "atencao"

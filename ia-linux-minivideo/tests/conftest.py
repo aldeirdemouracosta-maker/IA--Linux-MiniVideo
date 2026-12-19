@@ -1,4 +1,5 @@
 import os
+import subprocess
 
 import pytest
 
@@ -54,3 +55,17 @@ def polaris(tmp_path):
     root = str(tmp_path)
     pci = make_polaris(root)
     return root, pci
+
+
+def _binario_do_guard():
+    """Compila guard-rs (Rust) se preciso e aponta MINIVIDEO_GUARD_BIN para ele."""
+    if os.environ.get("MINIVIDEO_GUARD_BIN"):
+        return
+    raiz = os.path.join(os.path.dirname(__file__), "..", "guard-rs")
+    exe = os.path.join(raiz, "target", "release", "minivideo-guard")
+    if not os.access(exe, os.X_OK):
+        subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=raiz, check=True)
+    os.environ["MINIVIDEO_GUARD_BIN"] = os.path.abspath(exe)
+
+
+_binario_do_guard()

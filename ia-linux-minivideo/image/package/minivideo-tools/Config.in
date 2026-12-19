@@ -6,7 +6,8 @@ config BR2_PACKAGE_MINIVIDEO_TOOLS
 	help
 	  Interface de pastas (minivideo-ui), agentes de vídeo
 	  (minivideo-agentes), auditoria (minivideo-audit) e Hardware
-	  Safety Guard (minivideo-guard). Sem dependências Python extras.
+	  Safety Guard (camada Python; o binário minivideo-guard vem do
+	  pacote minivideo-guard, em Rust). Sem dependências Python extras.
 
 comment "minivideo-tools precisa de python3"
 	depends on !BR2_PACKAGE_PYTHON3

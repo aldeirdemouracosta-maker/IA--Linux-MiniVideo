@@ -1,0 +1,19 @@
+[package]
+name = "minivideo-guard"
+version = "0.2.0"
+edition = "2021"
+description = "Hardware Safety Guard do IA-Linux MiniVideo: lê sensores da GPU (somente leitura) e decide sobre o job"
+publish = false
+
+[[bin]]
+name = "minivideo-guard"
+path = "src/main.rs"
+
+# Sem dependências externas: só a biblioteca padrão (compila offline no Buildroot).
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

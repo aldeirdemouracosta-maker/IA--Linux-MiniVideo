@@ -37,6 +37,12 @@ jobs:
           echo "ad38d62dda324bf5adf820e7c49fd982c30e4b9b89682a6f9a441b6485edd29a  $RUNNER_TEMP/auto-editor" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/auto-editor"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Safety Guard em Rust (testes e binário)
+        working-directory: ia-linux-minivideo/guard-rs
+        run: |
+          cargo test --release
+          cargo build --release
+          echo "MINIVIDEO_GUARD_BIN=$PWD/target/release/minivideo-guard" >> "$GITHUB_ENV"
       - run: pip install -e '.[dev]'
       - run: python -m pytest -v
 

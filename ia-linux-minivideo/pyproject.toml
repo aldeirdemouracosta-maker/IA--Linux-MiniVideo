@@ -14,7 +14,6 @@ dev = ["pytest>=7", "pyte>=0.8"]
 
 [project.scripts]
 minivideo-audit = "minivideo_audit.audit:main"
-minivideo-guard = "minivideo_guard.cli:main"
 minivideo-agentes = "minivideo_agents.cli:main"
 minivideo-ui = "minivideo_ui.app:main"
 minivideo-modelos = "minivideo_modelos.cli:main"
