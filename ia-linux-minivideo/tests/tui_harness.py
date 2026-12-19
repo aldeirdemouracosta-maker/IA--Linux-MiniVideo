@@ -4,6 +4,7 @@ import fcntl
 import os
 import pty
 import select
+import signal
 import struct
 import sys
 import termios
@@ -56,9 +57,17 @@ class Tui:
     def text(self):
         return "\n".join(self.screen.display)
 
-    def close(self):
+    def close(self, timeout=10.0):
+        """Q para sair; se a interface não terminar em ``timeout`` s (ex.: um job ainda roda e
+        ela recusa sair), mata o processo: um teste que falhou não pode travar a CI."""
         try:
             self.send("q", 0.5)
+            end = time.time() + timeout
+            while time.time() < end:
+                if os.waitpid(self.pid, os.WNOHANG) != (0, 0):
+                    return
+                self.pump(0.2)
+            os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         except (OSError, ChildProcessError):
             pass

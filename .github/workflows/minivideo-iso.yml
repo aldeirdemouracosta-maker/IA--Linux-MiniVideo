@@ -62,7 +62,14 @@ jobs:
 
       - name: Espaço em disco e dependências do host
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+          # a imagem atual do runner não tem mais o disco extra em /mnt (só ~31 GB livres) e a
+          # compilação completa, sem cache, encheu o disco: remove ferramentas que o ISO não usa
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+               /opt/hostedtoolcache /usr/share/swift /usr/lib/jvm /usr/local/share/powershell \
+               /usr/local/share/chromium /opt/microsoft /opt/google /opt/az /usr/share/miniconda \
+               /usr/local/share/vcpkg /usr/local/julia* /opt/pipx || true
+          sudo docker image prune --all --force > /dev/null 2>&1 || true
           sudo mkdir -p "$MINIVIDEO_WORK" && sudo chown "$USER" "$MINIVIDEO_WORK"
           sudo apt-get update -qq
           sudo apt-get install -y -qq build-essential git unzip rsync bc cpio file wget patch \
@@ -186,13 +193,24 @@ jobs:
             echo "===== BASE64 $(basename "$f") FIM"
           done
 
+      # A cota de artefatos da conta é pequena (repositório privado): o ISO só vai como artefato
+      # quando o job "release" precisa dele (versão), e por 1 dia; o ISO fica no Release.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: startsWith(github.ref, 'refs/tags/minivideo-v')
         with:
           name: ia-linux-minivideo-iso-${{ matrix.variante }}
+          retention-days: 1
           path: |
             /mnt/minivideo/ia-linux-minivideo*.iso
             /mnt/minivideo/ia-linux-minivideo*.iso.sha256
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: minivideo-logs-${{ matrix.variante }}
+          retention-days: 7
+          path: |
             /mnt/minivideo/serial.log
             /mnt/minivideo/uefi-*.log
             /mnt/minivideo/uefi-*.png
