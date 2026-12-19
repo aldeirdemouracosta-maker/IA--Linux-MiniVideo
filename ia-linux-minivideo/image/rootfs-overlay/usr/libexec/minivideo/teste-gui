@@ -78,7 +78,8 @@ if espera 90 xdotool search --onlyvisible --classname mpv; then
     foto "tecla-p-mpv"
 else
     falhou "tecla p: o mpv não abriu"
-    say "Logs/mpv.log:"; tail -15 "$MINIVIDEO_HOME/Logs/mpv.log" 2> /dev/null | sed 's/^/GUI:   /'
+    say "Logs/mpv.log (sem o ruído do ALSA):"
+    grep -v "ALSA lib" "$MINIVIDEO_HOME/Logs/mpv.log" 2> /dev/null | tail -25 | sed "s/^/GUI:   /"
 fi
 killall mpv 2> /dev/null || pkill mpv 2> /dev/null
 sleep 2
