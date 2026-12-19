@@ -7,7 +7,7 @@
       "tipo": "sistema",
       "fonte": {
         "forja": "github",
-        "repo": "aldeirdemouracosta-maker/Aldeir",
+        "repo": "aldeirdemouracosta-maker/IA--Linux-MiniVideo",
         "tag_prefixo": "minivideo-v"
       },
       "arquivo": "^ia-linux-minivideo\\.iso$",
