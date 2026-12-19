@@ -369,14 +369,16 @@ class App:
             return
         self.msg = f"Plano {pl.job_id} pronto (nada foi executado)."
         self.draw()
-        text = _resumo_especialistas(pl)
+        # Entrada e saída no topo: com o plano longo (avisos do Fiscal) o fim do texto fica fora da
+        # tela, e quem confirma com E precisa ver qual arquivo será editado.
         if entrada:
             saida = self.b.default_output(entrada)
-            text += f"\n\nEntrada: {entrada}\nSaída:   {saida}"
+            topo = f"Entrada: {entrada}\nSaída:   {saida}"
             footer = "E executar · Esc cancelar"
         else:
-            text += "\n\nPara executar, selecione um vídeo na lista de arquivos antes de abrir o terminal."
+            topo = "Para executar, selecione um vídeo na lista de arquivos antes de abrir o terminal."
             footer = "Esc fechar"
+        text = topo + "\n\n" + _resumo_especialistas(pl)
         ch = self.text_view("Plano dos especialistas (nada foi executado)", text, footer, keys="e")
         if ch == ord("e") and entrada:
             self.start_job(pl, saida)
