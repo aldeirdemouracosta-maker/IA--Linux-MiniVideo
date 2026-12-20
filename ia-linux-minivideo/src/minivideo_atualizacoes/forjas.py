@@ -89,6 +89,10 @@ class Cliente:
         self.conferir_url(url)
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json",
                                                    **(cabecalhos or {})})
+        # Token opcional (CI semanal): só para api.github.com e nunca repassado num redirecionamento.
+        token = os.environ.get("MINIVIDEO_GITHUB_TOKEN")
+        if token and urllib.parse.urlparse(url).hostname == "api.github.com":
+            req.add_unredirected_header("Authorization", f"Bearer {token}")
         resp = urllib.request.urlopen(req, timeout=self.timeout)
         self.conferir_url(resp.geturl())  # redirecionamento também precisa ser HTTPS
         return resp

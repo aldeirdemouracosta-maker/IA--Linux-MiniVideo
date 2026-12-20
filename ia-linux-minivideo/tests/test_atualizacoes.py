@@ -296,3 +296,21 @@ def test_iso_novo_com_sha256sums_assinado(tmp_path, srv, cli, monkeypatch):
     monkeypatch.setenv("MINIVIDEO_CHAVE_PUBLICA", str(tmp_path / "nao-existe.pem"))
     with pytest.raises(instalador.Recusado, match="não tem chave pública"):
         instalador.aplicar(ws, item, linha, cli)
+
+
+def test_token_do_github_so_vai_para_a_api_e_nao_segue_redirecionamento(monkeypatch):
+    import urllib.request
+    pedidos = []
+
+    class Resp:
+        def geturl(self):
+            return pedidos[-1].full_url
+
+    monkeypatch.setenv("MINIVIDEO_GITHUB_TOKEN", "segredo-de-teste")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: (pedidos.append(req), Resp())[1])
+    cli = forjas.Cliente()
+    cli.abrir("https://api.github.com/repos/a/b/releases/latest")
+    cli.abrir("https://huggingface.co/api/models/a/b")
+    assert pedidos[0].unredirected_hdrs.get("Authorization") == "Bearer segredo-de-teste"
+    assert "Authorization" not in pedidos[0].headers  # não vai junto num redirecionamento
+    assert "Authorization" not in pedidos[1].unredirected_hdrs and "Authorization" not in pedidos[1].headers

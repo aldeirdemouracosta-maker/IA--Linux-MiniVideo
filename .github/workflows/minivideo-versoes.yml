@@ -1,0 +1,43 @@
+name: MiniVideo - versões novas
+
+# Toda segunda-feira consulta os repositórios acompanhados pela tecla U (fontes.json)
+# e abre ou atualiza uma issue quando alguma ferramenta tem versão nova. Só leitura
+# das fontes; não altera código nem baixa binários.
+on:
+  schedule:
+    - cron: "17 10 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  verificar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ia-linux-minivideo
+      - name: Consultar as fontes
+        id: consulta
+        env:
+          MINIVIDEO_GITHUB_TOKEN: ${{ github.token }}
+        run: python .github/scripts/versoes_novas.py | tee corpo.md
+      - name: Abrir ou atualizar a issue
+        if: steps.consulta.outputs.novos != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITULO: "Versões novas das ferramentas (tecla U)"
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+                --jq "[.[] | select(.pull_request == null and .title == env.TITULO)][0].number // empty")
+          if [ -n "$n" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" -F body=@corpo.md > /dev/null
+            echo "issue #$n atualizada"
+          else
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$TITULO" -F body=@corpo.md --jq '"issue #\(.number) aberta"'
+          fi
