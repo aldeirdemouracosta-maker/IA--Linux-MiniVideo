@@ -32,6 +32,12 @@ on:
 permissions:
   contents: read
 
+# Commit novo no mesmo branch cancela a compilação anterior (já superada).
+# Tag, release e execução manual nunca são canceladas.
+concurrency:
+  group: iso-${{ github.ref }}-${{ github.event_name }}-${{ inputs.variante }}
+  cancel-in-progress: ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   iso:
     runs-on: ubuntu-24.04

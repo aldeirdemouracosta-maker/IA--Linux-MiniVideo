@@ -21,8 +21,10 @@ pub const CONFIG_PADRAO: &str = r#"{
     "temp_hotspot_c": {"atencao": 90, "reduzir": 95, "pausar": 100, "critico": 105, "histerese": 5},
     "temp_mem_c": {"atencao": 85, "reduzir": 90, "pausar": 95, "critico": 100, "histerese": 5},
     "vram_pct": {"atencao": 85, "reduzir": 92, "histerese": 4},
-    "power_pct_cap": {"atencao": 95, "reduzir": 102, "histerese": 5}
+    "power_pct_cap": {"atencao": 95, "reduzir": 102, "histerese": 5},
+    "temp_cpu_c": {"atencao": 75, "reduzir": 80, "pausar": 85, "critico": 92, "histerese": 5}
   },
+  "cpu_abaixo_do_crit_c": {"pausar": 10, "critico": 3},
   "amostras_para_rebaixar": 3,
   "sem_temperatura": "atencao",
   "ventoinha_parada_acima_c": 70
@@ -84,6 +86,15 @@ pub fn validar(cfg: &Valor) -> Result<(), String> {
         Some(n) if n >= 0.0 => {}
         _ => return Err("amostras_para_rebaixar deve ser um número ≥ 0".into()),
     }
+    if let Some(m) = cfg.get("cpu_abaixo_do_crit_c").filter(|m| **m != Valor::Nulo) {
+        for n in ["pausar", "critico"] {
+            match m.get(n) {
+                None | Some(Valor::Nulo) => {}
+                Some(Valor::Num(v)) if *v >= 0.0 => {}
+                _ => return Err(format!("cpu_abaixo_do_crit_c.{} deve ser um número ≥ 0", n)),
+            }
+        }
+    }
     if cfg.get("ventoinha_parada_acima_c").and_then(Valor::num).is_none() {
         return Err("ventoinha_parada_acima_c deve ser um número".into());
     }
@@ -100,6 +111,7 @@ pub fn valores_derivados(l: &Leitura) -> Vec<(&'static str, Option<f64>)> {
         ("temp_edge_c", l.get("temp_edge_c")),
         ("temp_hotspot_c", l.get("temp_hotspot_c")),
         ("temp_mem_c", l.get("temp_mem_c")),
+        ("temp_cpu_c", l.get("temp_cpu_c")),
         ("vram_pct", pct(l.get("vram_used_mib"), l.get("vram_total_mib"))),
         ("power_pct_cap", pct(l.get("power_w"), l.get("power_cap_w"))),
     ]
@@ -239,6 +251,19 @@ impl Politica {
             motivos.push("nenhum sensor de temperatura disponível".into());
             alvo = alvo.max(n);
         }
+        // Margem até o limite que o próprio processador informa (temp*_crit do hwmon): vale mesmo
+        // que os limites absolutos de temp_cpu_c estejam altos demais para esta CPU.
+        if let (Some(t), Some(crit)) = (l.get("temp_cpu_c"), l.get("temp_cpu_crit_c")) {
+            let margem = |n: &str| self.config.get("cpu_abaixo_do_crit_c").and_then(|m| m.get(n)).and_then(Valor::num);
+            for (n, nivel) in [("pausar", PAUSAR), ("critico", CRITICO)] {
+                if let Some(m) = margem(n) {
+                    if t >= crit - m && nivel > alvo {
+                        motivos.push(format!("CPU a {:.1} °C, a {:.1} °C do limite dela ({:.0} °C) → {}", t, crit - t, crit, NIVEIS[nivel]));
+                        alvo = nivel;
+                    }
+                }
+            }
+        }
         let borda = valor_de("temp_edge_c");
         let limite_vent = self.config.get("ventoinha_parada_acima_c").and_then(Valor::num).unwrap_or(f64::INFINITY);
         if let (Some(rpm), Some(b)) = (l.get("fan_rpm"), borda) {
@@ -268,6 +293,29 @@ impl Politica {
 mod testes {
     use super::*;
     use crate::sensores::{agora, metricas_vazias};
+
+    #[test]
+    fn cpu_quente_pausa_pelo_limite_absoluto_e_pela_margem_do_crit() {
+        let mut p = Politica::nova(config_padrao()).unwrap();
+        assert_eq!(p.avaliar(&leitura(&[("temp_edge_c", 50.0), ("temp_cpu_c", 70.0)])).nivel, NORMAL);
+        assert_eq!(p.avaliar(&leitura(&[("temp_edge_c", 50.0), ("temp_cpu_c", 86.0)])).nivel, PAUSAR);
+        // CPU com limite de 80 °C: a 71 °C já está a 9 °C do limite → pausar.
+        let mut p = Politica::nova(config_padrao()).unwrap();
+        let d = p.avaliar(&leitura(&[("temp_edge_c", 50.0), ("temp_cpu_c", 71.0), ("temp_cpu_crit_c", 80.0)]));
+        assert_eq!(d.nivel, PAUSAR);
+        assert!(d.motivos.iter().any(|m| m.contains("limite dela")));
+        let mut p = Politica::nova(config_padrao()).unwrap();
+        let d = p.avaliar(&leitura(&[("temp_edge_c", 50.0), ("temp_cpu_c", 78.0), ("temp_cpu_crit_c", 80.0)]));
+        assert_eq!(d.nivel, CRITICO);
+    }
+
+    #[test]
+    fn so_cpu_nao_satisfaz_a_falta_de_temperatura_da_gpu() {
+        let mut p = Politica::nova(config_padrao()).unwrap();
+        let d = p.avaliar(&leitura(&[("temp_cpu_c", 50.0)]));
+        assert_eq!(d.nivel, ATENCAO);
+        assert!(d.motivos.iter().any(|m| m.contains("nenhum sensor")));
+    }
 
     fn leitura(pares: &[(&'static str, f64)]) -> Leitura {
         let mut m = metricas_vazias();

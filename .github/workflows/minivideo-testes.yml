@@ -7,6 +7,10 @@ on:
       - "ia-linux-minivideo/**"
       - ".github/workflows/minivideo-testes.yml"
 
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   pytest:
     runs-on: ubuntu-24.04

@@ -11,10 +11,36 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Métricas conhecidas. Toda leitura traz todas; `None` = indisponível.
-pub const METRICAS: [&str; 12] = [
+pub const METRICAS: [&str; 14] = [
     "temp_edge_c", "temp_hotspot_c", "temp_mem_c", "load_pct", "vram_used_mib", "vram_total_mib",
-    "power_w", "power_cap_w", "fan_rpm", "fan_pct", "sclk_mhz", "mclk_mhz",
+    "power_w", "power_cap_w", "fan_rpm", "fan_pct", "sclk_mhz", "mclk_mhz", "temp_cpu_c", "temp_cpu_crit_c",
 ];
+
+/// Drivers hwmon de temperatura da CPU: Intel (coretemp, ex.: Xeon E5 v2) e AMD (k10temp, zenpower).
+const HWMON_CPU: [&str; 3] = ["coretemp", "k10temp", "zenpower"];
+
+/// Temperatura da CPU pelo hwmon (somente leitura): a mais alta entre núcleos e pacotes (vários
+/// soquetes contam todos) e o menor `crit` informado pelo próprio processador.
+pub fn ler_cpu(sysfs: &Path) -> (Option<f64>, Option<f64>) {
+    let Ok(entradas) = fs::read_dir(sysfs.join("class/hwmon")) else { return (None, None) };
+    let mut nomes: Vec<PathBuf> = entradas.flatten().map(|e| e.path()).collect();
+    nomes.sort();
+    let (mut temp, mut crit): (Option<f64>, Option<f64>) = (None, None);
+    for hw in nomes {
+        if !HWMON_CPU.contains(&ler_texto(&hw.join("name")).unwrap_or_default().as_str()) {
+            continue;
+        }
+        for i in 1..=128 {
+            if let Some(v) = ler_numero(&hw.join(format!("temp{}_input", i)), 1000.0) {
+                temp = Some(temp.map_or(v, |t: f64| t.max(v)));
+            }
+            if let Some(c) = ler_numero(&hw.join(format!("temp{}_crit", i)), 1000.0).filter(|c| *c > 0.0) {
+                crit = Some(crit.map_or(c, |m: f64| m.min(c)));
+            }
+        }
+    }
+    (temp, crit)
+}
 
 pub const AMD_VENDOR: &str = "0x1002";
 pub const NVIDIA_VENDOR: &str = "0x10de";
@@ -254,6 +280,9 @@ impl Backend for Amdgpu {
                 l.put("fan_pct", pwm.map(|p| (p * 1000.0 / pwm_max).round() / 10.0));
             }
         }
+        let (cpu, crit) = ler_cpu(&self.sysfs);
+        l.put("temp_cpu_c", cpu);
+        l.put("temp_cpu_crit_c", crit);
         l
     }
 }
@@ -358,6 +387,9 @@ impl Backend for Nvidia {
                 }
             }
         }
+        let (cpu, crit) = ler_cpu(Path::new("/sys"));
+        l.put("temp_cpu_c", cpu);
+        l.put("temp_cpu_crit_c", crit);
         l
     }
 }
@@ -495,6 +527,36 @@ pub mod testes {
                          "remove_file", "rename("] {
             assert!(!codigo.contains(proibido), "API de escrita na camada de sensores: {}", proibido);
         }
+    }
+
+    #[test]
+    fn cpu_pega_o_nucleo_mais_quente_e_o_menor_crit() {
+        let raiz = tmp("cpu");
+        let hw = raiz.join("sys/class/hwmon");
+        w(&hw.join("hwmon0/name"), "amdgpu\n");
+        w(&hw.join("hwmon0/temp1_input"), "99000"); // GPU: não conta como CPU
+        w(&hw.join("hwmon1/name"), "coretemp\n");
+        w(&hw.join("hwmon1/temp1_input"), "61000"); // pacote
+        w(&hw.join("hwmon1/temp1_crit"), "80000");
+        w(&hw.join("hwmon1/temp2_input"), "67000");
+        w(&hw.join("hwmon1/temp2_crit"), "80000");
+        w(&hw.join("hwmon2/name"), "coretemp\n"); // segundo soquete
+        w(&hw.join("hwmon2/temp1_input"), "58000");
+        w(&hw.join("hwmon2/temp1_crit"), "78000");
+        assert_eq!(ler_cpu(&raiz.join("sys")), (Some(67.0), Some(78.0)));
+        assert_eq!(ler_cpu(&raiz.join("nao-existe")), (None, None));
+    }
+
+    #[test]
+    fn leitura_amdgpu_traz_a_cpu() {
+        let raiz = tmp("cpu-gpu");
+        polaris(&raiz, 60.0, true, "amdgpu");
+        w(&raiz.join("sys/class/hwmon/hwmon9/name"), "k10temp\n");
+        w(&raiz.join("sys/class/hwmon/hwmon9/temp1_input"), "71500");
+        let b = Amdgpu { sysfs: raiz.join("sys") };
+        let l = b.ler(&b.descobrir()[0]);
+        assert_eq!(l.get("temp_cpu_c"), Some(71.5));
+        assert_eq!(l.get("temp_cpu_crit_c"), None);
     }
 
     #[test]

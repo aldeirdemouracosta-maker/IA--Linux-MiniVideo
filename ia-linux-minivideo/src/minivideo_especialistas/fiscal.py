@@ -39,7 +39,8 @@ def leitura_gpu(sysfs_root: str = "/sys") -> Optional[Dict]:
             r = backend.read(devs[0])
             d = GuardPolicy().evaluate(r)
             return {"dispositivo": devs[0].id, "temp_edge_c": r.metrics["temp_edge_c"],
-                    "vram_usada_mib": r.metrics["vram_used_mib"], "nivel": d.name, "nivel_num": d.level,
+                    "vram_usada_mib": r.metrics["vram_used_mib"],
+                    "temp_cpu_c": r.metrics.get("temp_cpu_c"), "nivel": d.name, "nivel_num": d.level,
                     "motivos": d.reasons}
     return None
 

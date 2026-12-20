@@ -50,6 +50,23 @@ def test_read_polaris_values_and_missing_hotspot(polaris):
     assert "temp_hotspot_c" in r.unavailable and "temp_mem_c" in r.unavailable
 
 
+def test_read_includes_cpu_temperature(polaris):
+    root, _ = polaris
+    hw = os.path.join(root, "sys/class/hwmon/hwmon7")
+    os.makedirs(hw)
+    for nome, texto in (("name", "coretemp\n"), ("temp1_input", "64000"), ("temp1_crit", "80000")):
+        with open(os.path.join(hw, nome), "w") as fh:
+            fh.write(texto)
+    b = AmdgpuSysfsBackend(os.path.join(root, "sys"))
+    m = b.read(b.discover()[0]).metrics
+    assert m["temp_cpu_c"] == 64.0 and m["temp_cpu_crit_c"] == 80.0
+
+
+def test_policy_pauses_on_hot_cpu_near_its_limit():
+    d = GuardPolicy().evaluate(reading(temp_edge_c=50, temp_cpu_c=72, temp_cpu_crit_c=80))
+    assert d.level == PAUSAR and any("limite dela" in r for r in d.reasons)
+
+
 def test_missing_hwmon_marks_unavailable(tmp_path):
     make_polaris(str(tmp_path), hwmon=False)
     b = AmdgpuSysfsBackend(str(tmp_path / "sys"))

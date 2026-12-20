@@ -28,6 +28,8 @@ METRICS = (
     "fan_pct",
     "sclk_mhz",
     "mclk_mhz",
+    "temp_cpu_c",       # CPU (coretemp/k10temp), a mais quente entre núcleos e soquetes
+    "temp_cpu_crit_c",  # limite informado pelo próprio processador
 )
 
 @dataclass

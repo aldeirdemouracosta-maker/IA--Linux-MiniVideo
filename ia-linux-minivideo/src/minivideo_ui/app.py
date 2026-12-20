@@ -163,8 +163,9 @@ class App:
             return
         r = backend.read(devs[0])
         d = self.policy.evaluate(r)
-        t = r.metrics["temp_edge_c"]
-        self.gpu_text = f"{devs[0].id} {'n/d' if t is None else f'{t:.0f}°C'} {d.name}"
+        t, cpu = r.metrics["temp_edge_c"], r.metrics.get("temp_cpu_c")
+        self.gpu_text = (f"{devs[0].id} {'n/d' if t is None else f'{t:.0f}°C'}"
+                         f"{'' if cpu is None else f' CPU {cpu:.0f}°C'} {d.name}")
 
     # ---------- desenho ----------
     def draw(self) -> None:
