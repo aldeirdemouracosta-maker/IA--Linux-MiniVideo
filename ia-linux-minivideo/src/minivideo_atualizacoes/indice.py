@@ -100,7 +100,10 @@ def _uma(cli: forjas.Cliente, ws_root: str, item: Dict) -> Dict:
             if achado:
                 linha[chave] = {"nome": achado.nome, "url": achado.url, "tamanho": achado.tamanho}
     elif item["tipo"] in ("ferramenta", "sistema"):
+        # Sem arquivo instalável não há o que atualizar (ex.: Real-ESRGAN v0.3.0 só traz a
+        # biblioteca Python; o binário ncnn está no v0.2.5.0): mostra o motivo, mas não marca "novo".
         linha["erro"] = "lançamento sem arquivo para Linux x86_64 com o nome esperado"
+        linha["novo"] = False
     return linha
 
 

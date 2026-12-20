@@ -314,3 +314,11 @@ def test_token_do_github_so_vai_para_a_api_e_nao_segue_redirecionamento(monkeypa
     assert pedidos[0].unredirected_hdrs.get("Authorization") == "Bearer segredo-de-teste"
     assert "Authorization" not in pedidos[0].headers  # não vai junto num redirecionamento
     assert "Authorization" not in pedidos[1].unredirected_hdrs and "Authorization" not in pedidos[1].headers
+
+
+def test_lancamento_sem_arquivo_para_linux_nao_conta_como_novo(tmp_path, srv, cli):
+    # Caso real: Real-ESRGAN v0.3.0 só publica a biblioteca Python; o binário ncnn é do v0.2.5.0.
+    srv.github("o/ferr", "3.0.0", {"ferr-windows.zip": b"x"})
+    linha = indice.atualizar_indice(str(tmp_path), cli, [item_binario(srv)])["itens"][0]
+    assert linha["disponivel"] == "3.0.0" and not linha["novo"]
+    assert "sem arquivo" in linha["erro"]

@@ -26,6 +26,11 @@ def main() -> int:
                    "e hash conferido); as do tipo *ferramenta* também podem ser atualizadas pela tecla U."]
     else:
         linhas.append("Nenhuma versão nova.")
+    linhas += ["", "<details><summary>Todas as fontes</summary>", "",
+               "| Ferramenta | No ISO | Mais recente | Observação |", "|---|---|---|---|"]
+    for it in doc["itens"]:
+        linhas.append(f"| {it['id']} | {it['instalada'] or '—'} | {it['disponivel'] or '—'} | {it.get('erro') or ''} |")
+    linhas += ["", "</details>"]
     if erros:
         linhas += ["", "Fontes que não responderam:"] + [f"- {it['id']}: {it['erro']}" for it in erros]
     print("\n".join(linhas))
