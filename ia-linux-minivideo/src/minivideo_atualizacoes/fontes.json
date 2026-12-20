@@ -86,10 +86,11 @@
     {
       "id": "llama.cpp",
       "tipo": "compilado",
-      "instalada": "b8117",
+      "instalada": "8117",
       "fonte": {
         "forja": "github",
-        "repo": "ggml-org/llama.cpp"
+        "repo": "ggml-org/llama.cpp",
+        "tag_prefixo": "b"
       },
       "licenca": "MIT"
     },
