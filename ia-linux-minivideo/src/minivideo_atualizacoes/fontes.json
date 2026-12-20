@@ -19,7 +19,7 @@
     {
       "id": "auto-editor",
       "tipo": "ferramenta",
-      "instalada": "31.6.0",
+      "instalada": "31.13.0",
       "fonte": {
         "forja": "github",
         "repo": "WyattBlue/auto-editor"
@@ -76,7 +76,7 @@
     {
       "id": "whisper.cpp",
       "tipo": "compilado",
-      "instalada": "v1.9.4",
+      "instalada": "v1.9.6",
       "fonte": {
         "forja": "github",
         "repo": "ggml-org/whisper.cpp"

@@ -10,7 +10,7 @@ registrado · **próximo** = recomendado, ainda não integrado ·
 |---|---|---|---|
 | [nihui/rife-ncnn-vulkan](https://github.com/nihui/rife-ncnn-vulkan) | interpolação / câmera lenta | **no ISO** | release 20221029; rodou aqui (llvmpipe) e em CPU IvyBridge emulada |
 | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (ncnn-vulkan) | upscale | **no ISO** | o zip vem sem bit de execução e exige `models` no caminho (ambos tratados) |
-| [WyattBlue/auto-editor](https://github.com/WyattBlue/auto-editor) | remoção de silêncios | **no ISO** | binário 31.6.0 com FFmpeg próprio; glibc ≥ 2.38; sem AVX2 (testado) |
+| [WyattBlue/auto-editor](https://github.com/WyattBlue/auto-editor) | remoção de silêncios | **no ISO** | binário 31.13.0 com FFmpeg próprio; glibc ≥ 2.38; sem AVX2 (testado) |
 | [ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp) | transcrição/legendas | **no ISO** (pacote próprio, não compilado ainda) | Vulkan no Linux com RADV é muito mais rápido que na CPU ([guia RX 580](https://github.com/aivisionslab-studios/rx580-local-ai-guide)) |
 | [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) | coordenador (Qwen3) | **no ISO** (pacote do Buildroot) | em cross-compilação o ggml usa só o `-march` do toolchain; por isso a variante corei7-avx (Sandy Bridge) |
 | FFmpeg VA-API (Mesa radeonsi) | exportação por hardware | **no ISO** | Polaris codifica H.264/HEVC por VA-API, **sem B-frames** (`-bf 0`), [referência](https://gist.github.com/Brainiarc7/95c9338a737aa36d9bb2931bed379219) |

@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-AUTO_EDITOR_BIN_VERSION = 31.6.0
+AUTO_EDITOR_BIN_VERSION = 31.13.0
 AUTO_EDITOR_BIN_SOURCE = auto-editor-linux-x86_64
 AUTO_EDITOR_BIN_SITE = https://github.com/WyattBlue/auto-editor/releases/download/$(AUTO_EDITOR_BIN_VERSION)
 AUTO_EDITOR_BIN_LICENSE = Unlicense

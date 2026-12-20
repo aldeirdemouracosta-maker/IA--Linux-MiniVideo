@@ -33,8 +33,8 @@ jobs:
           echo "MINIVIDEO_TEST_RIFE_MODEL=$R/rife-v4.6" >> "$GITHUB_ENV"
       - name: Auto-Editor (release oficial) para o teste real de silêncios
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/auto-editor" https://github.com/WyattBlue/auto-editor/releases/download/31.6.0/auto-editor-linux-x86_64
-          echo "ad38d62dda324bf5adf820e7c49fd982c30e4b9b89682a6f9a441b6485edd29a  $RUNNER_TEMP/auto-editor" | sha256sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/auto-editor" https://github.com/WyattBlue/auto-editor/releases/download/31.13.0/auto-editor-linux-x86_64
+          echo "33a15cb39186e97739013fc03d4618bd01272fc2b3ab67796227a72a9a482b23  $RUNNER_TEMP/auto-editor" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/auto-editor"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Safety Guard em Rust (testes e binário)
