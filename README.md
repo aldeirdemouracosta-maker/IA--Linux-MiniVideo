@@ -31,7 +31,9 @@ pendrive/SSD (`dd`).
 | `ia-linux-minimal/` | camada base (kernel 6.18.52, configuração do hardware), cópia sem alterações do commit `cd7c7218` do projeto IA Linux Minimal |
 | `.github/workflows/` | `minivideo-testes.yml` (testes Python, varredura de segredos) e `minivideo-iso.yml` (compila o ISO e testa boot BIOS/UEFI, a sessão gráfica e cada botão numa máquina virtual; publica as versões) |
 
-Documentação: `ia-linux-minivideo/docs/ISO.md` (compilar, boot, testes,
+Manual de uso: `ia-linux-minivideo/docs/MANUAL.md` (gravar, ligar, disco de dados, teclas).
+
+Documentação técnica: `ia-linux-minivideo/docs/ISO.md` (compilar, boot, testes,
 pendências) e `ia-linux-minivideo/docs/ASSISTENTE_E_ATUALIZACOES.md`.
 
 ## Publicar uma versão

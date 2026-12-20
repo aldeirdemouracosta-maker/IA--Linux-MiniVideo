@@ -51,7 +51,7 @@ HELP = """Teclas
                  ferramentas na partição de dados (sha256, teste, troca atômica) e reverte
   A              agentes e onde cada um roda (CPU, Vulkan, CUDA)
   M              modelos: recomendados, instalados e catálogo (sem downloads)
-  G              sensores da GPU (Safety Guard, somente leitura)
+  G              sensores da GPU e temperatura da CPU (Safety Guard, somente leitura)
   D              diagnóstico completo da máquina
   N              nova pasta
   R              atualiza a lista e redetecta agentes
