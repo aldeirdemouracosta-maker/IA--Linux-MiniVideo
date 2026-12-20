@@ -80,6 +80,15 @@ else
     falhou "tecla p: o mpv não abriu"
     say "Logs/mpv.log (sem o ruído do ALSA):"
     grep -v "ALSA lib" "$MINIVIDEO_HOME/Logs/mpv.log" 2> /dev/null | tail -25 | sed "s/^/GUI:   /"
+    foto "tecla-p-falhou"
+    say "processos mpv: $(pgrep -a mpv | tr '\n' ';')"
+    say "janelas visíveis (id nome):"
+    for w in $(janelas --name .); do say "  $w $(xdotool getwindowname "$w" 2> /dev/null)"; done
+    say "janelas com classe mpv (também invisíveis): $(xdotool search --class mpv 2> /dev/null | tr '\n' ' ')"
+    killall mpv 2> /dev/null || pkill mpv 2> /dev/null
+    say "mpv direto, 30 quadros, verboso (linhas de vídeo e erro):"
+    timeout 40 mpv -v --frames=30 --ao=null "$MINIVIDEO_HOME/Midia/teste-gui.mp4" 2>&1 \
+        | grep -aE "vo/|\[vd\]|Error|error|failed|Exiting|VO:" | grep -v "ALSA lib" | tail -30 | sed "s/^/GUI:   /"
 fi
 killall mpv 2> /dev/null || pkill mpv 2> /dev/null
 sleep 2
