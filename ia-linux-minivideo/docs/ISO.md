@@ -143,6 +143,9 @@ Modo gráfico, por dentro:
   No menu, o rótulo não pode ter parênteses dentro: o Fluxbox corta no primeiro `)`.
 - **D-Bus:** a sessão roda em `dbus-run-session` (o GTK3 do PCManFM espera um barramento).
 - **Pacotes de base:** libinput (via eudev) e libglvnd, que permite GLX e VA-API juntos no Mesa.
+- **Máquina virtual:** o Mesa tem softpipe (OpenGL por software) para a prévia no mpv; o
+  `xorg.conf.d/10-vm-sem-glamor.conf` desliga o glamor nas placas de VM, senão a área de trabalho
+  inteira passaria a ser desenhada por software e ficaria lenta. A RX 580 usa o driver amdgpu do Xorg.
 
 ![área de trabalho](interface/8-area-de-trabalho.png)
 

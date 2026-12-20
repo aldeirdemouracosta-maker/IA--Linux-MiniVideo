@@ -50,6 +50,9 @@ MV=$(xterm '^MiniVideo' | head -1)
 espera 60 xdotool search --onlyvisible --classname pcmanfm || falhou "sessão: PCManFM não abriu"
 sleep 5
 ok "sessão: janela MiniVideo e PCManFM abertas"
+say "Xorg (driver e aceleração):"
+grep -aiE "glamor|AccelMethod|minivideo-vm|Matched .* as autoconfigured|LoadModule: \"(modesetting|amdgpu|fbdev)\"" \
+    /var/log/Xorg.0.log 2> /dev/null | sed 's/^\[ *[0-9.]*\] //' | head -12 | sed "s/^/GUI:   /"
 foto "01-area-de-trabalho"
 
 # ---------- 1. teclas da janela MiniVideo ----------
