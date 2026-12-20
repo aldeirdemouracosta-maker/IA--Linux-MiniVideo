@@ -89,9 +89,18 @@ else
     for w in $(janelas --name .); do say "  $w $(xdotool getwindowname "$w" 2> /dev/null)"; done
     say "janelas com classe mpv (também invisíveis): $(xdotool search --class mpv 2> /dev/null | tr '\n' ' ')"
     killall mpv 2> /dev/null || pkill mpv 2> /dev/null
-    say "mpv direto, 30 quadros, verboso (linhas de vídeo e erro):"
-    timeout 40 mpv -v --frames=30 --ao=null "$MINIVIDEO_HOME/Midia/teste-gui.mp4" 2>&1 \
-        | grep -aE "vo/|\[vd\]|Error|error|failed|Exiting|VO:" | grep -v "ALSA lib" | tail -30 | sed "s/^/GUI:   /"
+    v="$MINIVIDEO_HOME/Midia/teste-gui.mp4"
+    say "arquivo: $(ls -la "$v" 2> /dev/null || echo "não existe: $v")"
+    say "mpv: $(mpv --version 2>&1 | head -1)"
+    # código de saída: 132 = instrução ilegal (SIGILL), 139 = falha de segmentação, 124 = travou (timeout)
+    timeout 40 mpv --vo=null --ao=null --frames=5 "$v" > /tmp/mpv-null.log 2>&1
+    say "mpv sem vídeo (vo=null) saiu com $?; últimas linhas:"
+    grep -av "ALSA lib" /tmp/mpv-null.log | tail -6 | sed "s/^/GUI:   /"
+    timeout 40 mpv -v --frames=30 --ao=null "$v" > /tmp/mpv-v.log 2>&1
+    say "mpv com vídeo, verboso, saiu com $?; últimas linhas:"
+    grep -av "ALSA lib\|pci id for fd\|kmsro\|dri2 screen\|DRI3\|^$" /tmp/mpv-v.log | tail -25 | sed "s/^/GUI:   /"
+    say "kernel (falhas de processo):"
+    dmesg | grep -aiE "trap|segfault|invalid opcode|general protection" | tail -6 | sed "s/^/GUI:   /"
 fi
 killall mpv 2> /dev/null || pkill mpv 2> /dev/null
 sleep 2
