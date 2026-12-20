@@ -89,6 +89,10 @@ def _uma(cli: forjas.Cliente, ws_root: str, item: Dict) -> Dict:
     linha.update(disponivel=lanc.versao, pagina=lanc.pagina, data=lanc.data, notas=lanc.notas[:2000])
     if item["fonte"]["forja"] == "huggingface":
         linha["novo"] = bool(atual) and atual != lanc.versao
+    elif atual and forjas.esquema(atual) != forjas.esquema(lanc.versao) and atual == item.get("instalada") \
+            and item.get("instalada_data") and lanc.data:
+        # Numerações diferentes (ex.: llama.cpp b8117 no ISO, lançamentos v1.2.0 hoje): compara a data.
+        linha["novo"] = lanc.data[:10] > item["instalada_data"]
     else:
         linha["novo"] = bool(atual) and forjas.mais_nova(lanc.versao, atual)
     arq = _escolher_arquivo(item, lanc)

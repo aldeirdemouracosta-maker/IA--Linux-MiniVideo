@@ -322,3 +322,15 @@ def test_lancamento_sem_arquivo_para_linux_nao_conta_como_novo(tmp_path, srv, cl
     linha = indice.atualizar_indice(str(tmp_path), cli, [item_binario(srv)])["itens"][0]
     assert linha["disponivel"] == "3.0.0" and not linha["novo"]
     assert "sem arquivo" in linha["erro"]
+
+
+def test_numeracao_diferente_compara_pela_data(tmp_path, srv, cli):
+    # Caso real: llama.cpp no ISO é o build b8117 (2026-02-20); o "latest" do GitHub virou v1.2.0.
+    item = {"id": "llama", "tipo": "compilado", "instalada": "b8117", "instalada_data": "2026-02-20",
+            "fonte": {"forja": "github", "repo": "o/llama", "host": srv.url}}
+    srv.github("o/llama", "v1.2.0", {})  # publicado em 2026-09-01 (servidor de teste)
+    assert indice.atualizar_indice(str(tmp_path), cli, [item])["itens"][0]["novo"]
+    item["instalada_data"] = "2026-10-01"
+    assert not indice.atualizar_indice(str(tmp_path), cli, [item])["itens"][0]["novo"]
+    assert forjas.esquema("b8117") == "build" and forjas.esquema("v1.2.0") == "versao"
+    assert forjas.esquema("20221029") == "data"

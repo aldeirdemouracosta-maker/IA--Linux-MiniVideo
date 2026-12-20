@@ -222,6 +222,16 @@ def _tokens(v: str):
     return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|[a-z]+", v)]
 
 
+def esquema(v: str) -> str:
+    """Tipo de numeração: build (b8117), data (20221029) ou versão (v1.2.0, 31.6.0)."""
+    v = v.strip().lower()
+    if re.fullmatch(r"b\d+", v):
+        return "build"
+    if re.fullmatch(r"\d{8}", v):
+        return "data"
+    return "versao"
+
+
 def mais_nova(disponivel: str, instalada: str) -> bool:
     """Comparação natural: 1.10 > 1.9; b8200 > b8117; v0.2.6.0 > v0.2.5.0; 20240101 > 20221029."""
     a, b = _tokens(disponivel), _tokens(instalada)
