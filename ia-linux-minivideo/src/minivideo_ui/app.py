@@ -328,7 +328,10 @@ class App:
             log = os.path.join(self.ws.path("Logs"), "mpv.log")
             detalhe = os.path.join(self.ws.path("Logs"), "mpv-detalhe.log")
             rc = self.external(
-                ["mpv", "--msg-level=all=warn", f"--log-file={detalhe}", *vo, e.path], log=log
+                # sem placa de som o mpv tocava o vídeo inteiro e saía com 2 ("audio output
+                # initialization failed"); com o fallback ele toca sem som
+                ["mpv", "--msg-level=all=warn", "--audio-fallback-to-null=yes",
+                 f"--log-file={detalhe}", *vo, e.path], log=log
             )
             if rc not in (0, 4):  # 4 = saiu pelo teclado (q/Esc)
                 self.msg = f"A prévia falhou (mpv saiu com {rc}); detalhes em Logs/mpv-detalhe.log"
