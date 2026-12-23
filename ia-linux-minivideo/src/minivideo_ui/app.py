@@ -326,9 +326,12 @@ class App:
         if shutil.which("mpv"):
             vo = ["--vo=drm"] if os.environ.get("TERM") == "linux" else []
             log = os.path.join(self.ws.path("Logs"), "mpv.log")
-            rc = self.external(["mpv", "--msg-level=all=warn", *vo, e.path], log=log)
+            detalhe = os.path.join(self.ws.path("Logs"), "mpv-detalhe.log")
+            rc = self.external(
+                ["mpv", "--msg-level=all=warn", f"--log-file={detalhe}", *vo, e.path], log=log
+            )
             if rc not in (0, 4):  # 4 = saiu pelo teclado (q/Esc)
-                self.msg = f"A prévia falhou (mpv saiu com {rc}); detalhes em Logs/mpv.log"
+                self.msg = f"A prévia falhou (mpv saiu com {rc}); detalhes em Logs/mpv-detalhe.log"
         elif shutil.which("ffplay"):
             self.external(["ffplay", "-autoexit", "-loglevel", "error", e.path])
         else:
