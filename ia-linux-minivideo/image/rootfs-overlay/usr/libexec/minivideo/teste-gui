@@ -19,7 +19,8 @@ ok() { say "ok $*"; }
 falhou() { say "FALHOU $*"; falhas=$((falhas + 1)); foto "falha-$(echo "$1" | tr -c 'a-z0-9\n' '-')"; }
 foto() { echo "GUI-FOTO $1"; sleep 3; }
 # espera <segundos> <comando...>: repete o comando até dar certo
-espera() { n=$1; shift; i=0; while [ "$i" -lt "$n" ]; do "$@" > /dev/null 2>&1 && return 0; sleep 1; i=$((i + 1)); done; return 1; }
+# (nomes próprios: uma função testada que use "n" ou "i" não pode encurtar a espera)
+espera() { _esp_lim=$1; _esp_i=0; shift; while [ "$_esp_i" -lt "$_esp_lim" ]; do "$@" > /dev/null 2>&1 && return 0; sleep 1; _esp_i=$((_esp_i + 1)); done; return 1; }
 janelas() { xdotool search --onlyvisible "$@" 2>/dev/null | sort; }
 # xterm() <regex do nome>: janelas xterm visíveis cujo nome casa com a regex
 # (o xdotool search aceita um só padrão para todos os critérios)
@@ -87,10 +88,10 @@ foca_mv; tecla Tab; tecla p
 # janela do mpv: classe "mpv" ou título "... - mpv"; anota o que viu durante a espera
 mpv_visivel() {
     xdotool search --onlyvisible --classname mpv > /dev/null 2>&1 && return 0
-    for w in $(janelas --name .); do
-        n=$(xdotool getwindowname "$w" 2> /dev/null)
-        case "$n" in *mpv*) return 0 ;; esac
-        echo "$n" >> /tmp/janelas-vistas.txt
+    for _mv_w in $(janelas --name .); do
+        _mv_nome=$(xdotool getwindowname "$_mv_w" 2> /dev/null)
+        case "$_mv_nome" in *mpv*) return 0 ;; esac
+        echo "$_mv_nome" >> /tmp/janelas-vistas.txt
     done
     return 1
 }
