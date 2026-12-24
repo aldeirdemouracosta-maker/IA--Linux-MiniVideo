@@ -17,6 +17,10 @@ pub fn texto(nome: &str) -> Option<&'static str> {
         "fiscal" => include_str!("../dados/schemas/fiscal.schema.json"),
         "continuista" => include_str!("../dados/schemas/continuista.schema.json"),
         "job" => include_str!("../dados/schemas/job.schema.json"),
+        // assistente de prompts
+        "conversa" => include_str!("../dados/schemas/conversa.schema.json"),
+        "prompt" => include_str!("../dados/schemas/prompt.schema.json"),
+        "refino" => include_str!("../dados/schemas/refino.schema.json"),
         _ => return None,
     })
 }

@@ -181,6 +181,17 @@ pub struct App {
     console: bool,
     xterm: bool,
     mono: bool,
+    /// llama-server ligado pelo /llm do assistente (encerrado ao sair da janela).
+    servidor: Option<std::process::Child>,
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if let Some(mut s) = self.servidor.take() {
+            let _ = s.kill();
+            let _ = s.wait();
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -203,7 +214,7 @@ impl App {
         App { t: Terminal::novo(), ws, b, msg: String::new(), status_job: String::new(),
               gpu_texto: format!("GPU: lendo{}", if console { "..." } else { "…" }), gpu_em: None,
               guard_estado: None, titulo_atual: None, console, xterm: termo.starts_with("xterm"),
-              mono: std::env::var("MINIVIDEO_UI_MONO").map_or(false, |v| !v.is_empty()) }
+              mono: std::env::var("MINIVIDEO_UI_MONO").map_or(false, |v| !v.is_empty()), servidor: None }
     }
 
     fn ell(&self) -> &'static str {
@@ -625,12 +636,14 @@ impl App {
 
     /// T: pedido → Diretor, Editor e Fiscal (JSON validado) → plano explicado → E executa
     /// em segundo plano o mesmo plano que foi mostrado.
-    fn terminal(&mut self) {
+    fn terminal(&mut self, pedido: Option<String>) {
         let entrada = self.b.selecionado().filter(|e| e.tipo() == "vídeo").map(|e| e.caminho.clone());
-        let Some(pedido) = self.perguntar("Terminal de prompt - descreva a edição (ex.: cena 1: 00:00:00 até 00:00:05 \
-                                           limpe o áudio; cena 2: ...)").filter(|p| !p.is_empty()) else {
-            return;
+        let pedido = match pedido {
+            Some(p) => Some(p),
+            None => self.perguntar("Terminal de prompt - descreva a edição (ex.: cena 1: 00:00:00 até 00:00:05 \
+                                    limpe o áudio; cena 2: ...)"),
         };
+        let Some(pedido) = pedido.filter(|p| !p.is_empty()) else { return };
         self.msg = format!("Diretor, Editor e Fiscal planejando{}", self.ell());
         self.desenhar();
         let mut cmd = Command::new("minivideo-agentes");
@@ -685,6 +698,238 @@ impl App {
             }
             Err(e) => self.msg = format!("minivideo-agentes não executa: {}", e),
         }
+    }
+
+    // ---------- assistente de prompts (C) ----------
+    /// `minivideo-prompts --estado ARQ <args>` → JSON da tela (ou o erro).
+    fn cmd_prompts(&self, estado: &str, args: &[&str]) -> Result<Valor, String> {
+        let o = Command::new("minivideo-prompts").arg("--estado").arg(estado).args(args).stdin(Stdio::null()).output()
+            .map_err(|e| format!("minivideo-prompts não executa: {}", e))?;
+        if !o.status.success() {
+            return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+        }
+        json::ler(String::from_utf8_lossy(&o.stdout).trim())
+    }
+
+    /// Projeto aberto (pasta dentro de Projetos/) ou Projetos/geral.
+    fn pasta_projeto(&self) -> String {
+        let projetos = self.ws.pasta("Projetos");
+        if self.b.atual.starts_with(&format!("{}/", projetos)) {
+            self.b.atual.clone()
+        } else {
+            format!("{}/geral", projetos)
+        }
+    }
+
+    /// /llm: sobe o llama-server só em 127.0.0.1 com o menor GGUF de Modelos/llm.
+    fn iniciar_llm(&mut self) -> String {
+        if self.servidor.is_some() {
+            return "O LLM local já está ligado.".into();
+        }
+        let pasta = format!("{}/llm", self.ws.pasta("Modelos"));
+        let gguf = fs::read_dir(&pasta).into_iter().flatten().flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".gguf"))
+            .filter_map(|e| Some((e.metadata().ok()?.len(), e.path().to_string_lossy().into_owned())))
+            .min().map(|(_, p)| p);
+        let Some(gguf) = gguf else {
+            return "Nenhum .gguf em Modelos/llm (ex.: Qwen3-1.7B). Veja a tecla M; sem ele o assistente continua com \
+                    perguntas guiadas.".into();
+        };
+        if quem("llama-server").is_none() {
+            return "llama-server ausente neste sistema.".into();
+        }
+        let nome = gguf.rsplit('/').next().unwrap_or(&gguf).to_string();
+        self.msg = format!("Carregando {} no llama-server{}", nome, self.ell());
+        self.desenhar();
+        let log_arq = format!("{}/llama-server.log", self.ws.pasta("Logs"));
+        let log = fs::OpenOptions::new().create(true).append(true).open(&log_arq);
+        let mut cmd = Command::new("llama-server");
+        cmd.args(["-m", &gguf, "--host", "127.0.0.1", "--port", "8089", "-c", "4096", "-ngl", "99"]).stdin(Stdio::null());
+        match log.and_then(|l| Ok((l.try_clone()?, l))) {
+            Ok((a, b)) => {
+                cmd.stdout(a).stderr(b);
+            }
+            Err(_) => {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        use std::os::unix::process::CommandExt;
+        let mut filho = match cmd.process_group(0).spawn() {
+            Ok(f) => f,
+            Err(e) => return format!("Não foi possível ligar o LLM: {}", e),
+        };
+        let fim = Instant::now() + std::time::Duration::from_secs(180);
+        let pronto = loop {
+            if let Ok(Some(st)) = filho.try_wait() {
+                self.msg.clear();
+                return format!("Não foi possível ligar o LLM: llama-server saiu com código {} (ver {})",
+                               st.code().unwrap_or(-1), log_arq);
+            }
+            let ok = Command::new("curl").args(["-s", "--noproxy", "*", "--max-time", "2", "http://127.0.0.1:8089/health"])
+                .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
+                .and_then(|o| json::ler(String::from_utf8_lossy(&o.stdout).trim()).ok())
+                .map_or(false, |v| v.get("status").and_then(Valor::texto) == Some("ok"));
+            if ok {
+                break true;
+            }
+            if Instant::now() >= fim {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        };
+        self.msg.clear();
+        if !pronto {
+            let _ = filho.kill();
+            let _ = filho.wait();
+            return format!("Não foi possível ligar o LLM: llama-server não ficou pronto em 180 s (ver {})", log_arq);
+        }
+        self.servidor = Some(filho);
+        // O mesmo servidor atende o terminal T: Diretor e Editor passam a usar o Qwen (modo auto).
+        std::env::set_var("MINI_IA_VIDEOS_ORCHESTRATOR_URL", "http://127.0.0.1:8089/v1");
+        std::env::set_var("MINI_IA_VIDEOS_ORCHESTRATOR_MODEL", "local");
+        if std::env::var("MINI_IA_VIDEOS_ORCHESTRATOR_TIMEOUT").map_or(true, |x| x.is_empty()) {
+            std::env::set_var("MINI_IA_VIDEOS_ORCHESTRATOR_TIMEOUT", "120"); // 1.7B na CPU pode passar de 30 s
+        }
+        format!("LLM local ligado ({}). As próximas falas usam o Qwen, e o terminal T também (Diretor e Editor).", nome)
+    }
+
+    fn desenhar_assistente(&mut self, tela: &Valor, entrada: &str, aviso: &str) {
+        let (h, w) = (self.t.altura, self.t.largura);
+        let (top, bottom) = (1usize, h.saturating_sub(3));
+        let txt = |v: &Valor, k: &str| v.get(k).and_then(Valor::texto).unwrap_or("").to_string();
+        self.por(0, 0, "", Cor::Mesa, Some(w));
+        self.por(top, 0, &format!(" {}", txt(tela, "titulo")), Cor::Titulo, Some(w));
+        let lw = 30usize.max(w * 3 / 5).min(w.saturating_sub(2));
+        let rw = w.saturating_sub(lw + 1);
+        let mut linhas: Vec<String> = Vec::new();
+        if let Some(Valor::Lista(d)) = tela.get("dialogo") {
+            for fala in d {
+                let quem = if txt(fala, "papel") == "usuario" { "Você: " } else { "Assistente: " };
+                let texto = txt(fala, "texto");
+                let paras: Vec<&str> = if texto.is_empty() { vec![""] } else { texto.lines().collect() };
+                for (i, para) in paras.iter().enumerate() {
+                    let q = quebrar(&format!("{}{}", if i == 0 { quem } else { "  " }, para), lw.saturating_sub(2));
+                    if q.is_empty() { linhas.push(String::new()) } else { linhas.extend(q) }
+                }
+                linhas.push(String::new());
+            }
+        }
+        let area = bottom.saturating_sub(top + 2);
+        let ini = linhas.len().saturating_sub(area);
+        for i in 0..area {
+            let l = linhas.get(ini + i).cloned().unwrap_or_default();
+            self.por(top + 1 + i, 0, &format!(" {}", l), Cor::Janela, Some(lw));
+        }
+        let mut lado: Vec<(String, bool)> = vec![("Ficha do vídeo".into(), true)];
+        if let Some(Valor::Lista(f)) = tela.get("ficha") {
+            lado.extend(f.iter().filter_map(Valor::texto).map(|l| (l.to_string(), false)));
+        }
+        if let Some(p) = tela.get("prompt").and_then(Valor::texto) {
+            lado.push((String::new(), false));
+            lado.push(("Prompt".into(), true));
+            lado.extend(quebrar(p, rw.saturating_sub(2)).into_iter().map(|l| (l, false)));
+            lado.push((txt(tela, "parametros"), false));
+        }
+        for i in 0..area {
+            let (l, tit) = lado.get(i).cloned().unwrap_or_default();
+            self.por(top + 1 + i, lw + 1, &format!(" {}", l), if tit { Cor::Fraco } else { Cor::Janela }, Some(rw));
+        }
+        let vis: String = entrada.chars().skip(entrada.chars().count().saturating_sub(w.saturating_sub(6))).collect();
+        self.por(bottom - 1, 0, &format!(" > {}", vis), Cor::Sel, Some(w));
+        let dica = if aviso.is_empty() { "Enter envia · /pronto /salvar /enviar /refinar /llm /modelo /ficha /novo · Esc sai" } else { aviso };
+        self.por(bottom, 0, &format!(" {}", dica), Cor::Barra, Some(w));
+        for y in bottom + 1..h {
+            self.por(y, 0, "", Cor::Mesa, Some(w));
+        }
+        self.t.cursor(Some((bottom - 1, (3 + vis.chars().count()).min(w.saturating_sub(2)))));
+        self.t.mostrar();
+    }
+
+    /// C: diálogo → prompt para Wan/LTX. Cada fala roda `minivideo-prompts turno` com o
+    /// estado num arquivo; /llm liga o Qwen local, /enviar manda o prompt para o terminal T.
+    fn assistente(&mut self) {
+        self.titulo(Some("Assistente de prompts"));
+        let estado = format!("{}/.ui-assistente-{}.json", self.ws.pasta("Jobs"), std::process::id());
+        let _ = fs::remove_file(&estado);
+        let mut tela = match self.cmd_prompts(&estado, &["turno"]) {
+            Ok(t) => t,
+            Err(e) => {
+                self.msg = format!("Assistente indisponível: {}", e);
+                return;
+            }
+        };
+        let mut buf: Vec<char> = Vec::new();
+        let mut aviso = String::new();
+        loop {
+            self.titulo(Some("Assistente de prompts"));
+            let entrada: String = buf.iter().collect();
+            self.desenhar_assistente(&tela, &entrada, &aviso);
+            let Some(k) = self.t.tecla(-1) else { continue };
+            match k {
+                Tecla::Esc => break,
+                Tecla::Apagar => {
+                    buf.pop();
+                    continue;
+                }
+                Tecla::Car(c) if !c.is_control() => {
+                    buf.push(c);
+                    continue;
+                }
+                Tecla::Enter => {}
+                _ => continue,
+            }
+            let texto = buf.iter().collect::<String>().trim().to_string();
+            buf.clear();
+            aviso.clear();
+            let cmd = if texto.starts_with('/') { texto.split_whitespace().next().unwrap_or("").to_lowercase() } else { String::new() };
+            let r = match cmd.as_str() {
+                "/llm" => {
+                    let m = self.iniciar_llm();
+                    self.cmd_prompts(&estado, &["turno", "--", &texto, &m])
+                }
+                "/salvar" | "/enviar" | "/refinar" => {
+                    if cmd == "/refinar" {
+                        let a = format!("Refinando com o LLM local{}", self.ell());
+                        self.desenhar_assistente(&tela, "", &a);
+                    }
+                    let pasta = self.pasta_projeto();
+                    let mut args = vec!["resultado"];
+                    if cmd == "/refinar" {
+                        args.push("--refinar");
+                    }
+                    if cmd == "/salvar" {
+                        args.extend(["--salvar", pasta.as_str()]);
+                    }
+                    self.cmd_prompts(&estado, &args)
+                }
+                _ if texto.is_empty() => continue,
+                _ => {
+                    let a = format!("Pensando{}", self.ell());
+                    self.desenhar_assistente(&tela, "", &a);
+                    self.cmd_prompts(&estado, &["turno", "--", &texto])
+                }
+            };
+            match r {
+                Err(e) => aviso = format!("Não foi possível: {}", e),
+                Ok(t) => {
+                    tela = t;
+                    aviso = tela.get("aviso").and_then(Valor::texto).unwrap_or("").to_string();
+                    if let Some(c) = tela.get("salvo").and_then(Valor::texto).filter(|_| aviso.is_empty()) {
+                        let rel = c.strip_prefix(&format!("{}/", self.ws.raiz)).unwrap_or(c).to_string();
+                        aviso = format!("Salvo em {}", rel);
+                        self.b.atualizar();
+                    }
+                    if cmd == "/enviar" && aviso.is_empty() {
+                        if let Some(p) = tela.get("doc").and_then(|d| d.get("prompt")).and_then(Valor::texto).map(String::from) {
+                            self.t.cursor(None);
+                            self.terminal(Some(format!("gere um vídeo: {}", p)));
+                        }
+                    }
+                }
+            }
+        }
+        self.t.cursor(None);
+        let _ = fs::remove_file(&estado);
     }
 
     /// A: agentes e disponibilidade real (ferramenta, pesos, dispositivo).
@@ -831,9 +1076,9 @@ impl App {
                 Tecla::Car(c) => match c.to_ascii_lowercase() {
                     'p' => self.previa(),
                     'i' => self.info(),
-                    't' => self.terminal(),
+                    't' => self.terminal(None),
                     'a' => self.agentes(),
-                    'c' => self.tela_python("assistente"),
+                    'c' => self.assistente(),
                     'u' => self.tela_python("atualizacoes"),
                     'm' => self.modelos(),
                     'g' => self.gpu(),

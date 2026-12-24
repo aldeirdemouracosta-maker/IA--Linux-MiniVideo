@@ -561,3 +561,102 @@ def test_especialistas_llm_local_e_fallback_iguais(tmp_path):
         assert r[0] != 0
     finally:
         srv.shutdown()
+
+
+# ---------------- assistente de prompts (fase 3d) ----------------
+
+CONVERSAS = [
+    "um barco navegando no mar\n/pronto\n",
+    "um cachorro correndo na praia ao pôr do sol, drone, 8 segundos\n2\nxyz\ndrone\npular\n3\n\n\n\n\n\n\n\n\n",
+    "uma mulher\ndançando\nnuma festa\n/ficha\n/modelo ltx-2.3\n/modelo\n/novo\num carro antigo\n/pronto\n",
+    "/pronto\nnao sei\num robô\n4\n1\n2\n3\n4\n5\n1\n2\n10 s\nchuva\n",
+    "vídeo vertical para reels de um bolo de chocolate girando em volta, luz de estúdio, close\n\n\n\n\n\n\n\n\n",
+    "um pássaro voando sobre a floresta\n1\n1\n1\n1\n1\n1\n1\n1\nabc\n12\nsangue\n",
+    "crianças brincando perto do lago, câmera na mão, tom quente\n/ajuda\n/pronto\n",
+]
+
+
+def conversar(versao, entrada, *args, env=None):
+    cmd = ([os.path.join(PASTA, "minivideo-prompts")] if versao == "rs" else
+           [sys.executable, "-m", "minivideo_prompts.cli"])
+    r = subprocess.run(cmd + ["conversar", *args], input=entrada, capture_output=True, text=True, timeout=60,
+                       env={**os.environ, **(env or {})})
+    return r.returncode, r.stdout, r.stderr
+
+
+@pytest.mark.parametrize("entrada", CONVERSAS)
+@pytest.mark.parametrize("modelo", ["wan2.2-ti2v-5b", "ltx-2.3"])
+def test_prompts_conversa_igual(entrada, modelo):
+    a = conversar("rs", entrada, "--modo", "regras", "--modelo", modelo)
+    assert a == conversar("py", entrada, "--modo", "regras", "--modelo", modelo)
+    assert a[0] == 0 and '"prompt":' in a[1]
+
+
+def test_prompts_modelos_gerar_e_schemas_iguais(tmp_path):
+    assert rs("minivideo-prompts", "modelos") == py("minivideo_prompts.cli", "modelos")
+    ficha = tmp_path / "f.json"
+    ficha.write_text(json.dumps({"assunto": "um gato", "acao": "pulando", "estilo": "animação 3D", "duracao_s": 7,
+                                 "orientacao": "vertical 9:16", "evitar": "texto", "movimento": "panorâmica",
+                                 "periodo": "noite", "luz": "neon", "tom": "frio"}))
+    for m in ("wan2.2-ti2v-5b", "wan2.1-vace-1.3b", "ltx-2.3"):
+        assert rs("minivideo-prompts", "gerar", str(ficha), "--modelo", m) == \
+            py("minivideo_prompts.cli", "gerar", str(ficha), "--modelo", m)
+    for nome in ("conversa", "prompt", "refino"):
+        a = os.path.join(RAIZ, "sistema-rs", "dados", "schemas", f"{nome}.schema.json")
+        b = os.path.join(RAIZ, "src", "minivideo_prompts", "schemas", f"{nome}.schema.json")
+        assert open(a, "rb").read() == open(b, "rb").read(), nome
+
+
+def test_prompts_salvar_valido_no_schema_python(tmp_path):
+    from minivideo_especialistas import schema
+    codigo, out, _ = conversar("rs", "um barco navegando no mar\n/pronto\n", "--modo", "regras", "--salvar", str(tmp_path))
+    caminho = out.strip().splitlines()[-1].removeprefix("salvo: ")
+    assert codigo == 0 and caminho.startswith(str(tmp_path / "prompts"))
+    doc = json.load(open(caminho))
+    schema.validate(doc, schema.load("prompt", os.path.join(RAIZ, "src", "minivideo_prompts", "schemas")))
+    assert doc["origem"] == "regras" and isinstance(doc["parametros"]["duracao_s"], float)
+
+
+def test_prompts_llm_local_e_fallback_iguais():
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Llm)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env = {"MINI_IA_VIDEOS_ORCHESTRATOR_URL": f"http://127.0.0.1:{srv.server_port}/v1",
+               "MINI_IA_VIDEOS_ORCHESTRATOR_TIMEOUT": "5"}
+        boa = json.dumps({"ficha": {"assunto": "um farol", "acao": "girando a luz", "estilo": "realista",
+                                    "angulo": "drone", "plano": "inventado"}, "pergunta": "E a luz?"})
+        resultados = []
+        for versao in ("rs", "py"):
+            _Llm.respostas = [boa, "não é JSON", json.dumps({"ficha": {}, "pergunta": ""})]
+            resultados.append(conversar(versao, "um farol à noite\nluar\n/pronto\n", "--modo", "auto", env=env))
+        a, b = resultados
+        assert a[0] == b[0] == 0, a[2] + b[2]
+        assert a[1] == b[1]
+        assert "assistente: E a luz?" in a[1] and "photorealistic" in a[1] and "aerial drone shot" in a[1]
+        # modo qwen sem resposta válida: falha (não cai para as regras)
+        _Llm.respostas = ["não é JSON"]
+        assert conversar("rs", "um farol\n", "--modo", "qwen", env=env)[0] != 0
+        # endereço não local: só regras, com aviso
+        r = conversar("rs", "um barco no mar\n/pronto\n", env={"MINI_IA_VIDEOS_ORCHESTRATOR_URL": "https://api.exemplo.com/v1"})
+        assert r[0] == 0 and "não é local" in r[2]
+    finally:
+        srv.shutdown()
+
+
+def test_prompts_turno_da_janela(tmp_path):
+    """Tecla C: uma fala por processo, estado em JSON; resultado/salvar/refinar."""
+    estado = str(tmp_path / "estado.json")
+    turno = lambda *a: json.loads(rs("minivideo-prompts", "--estado", estado, *a)[1])
+    t = turno("turno")
+    assert t["titulo"].endswith("motor: perguntas guiadas") and t["dialogo"][0]["papel"] == "assistente"
+    assert json.loads(rs("minivideo-prompts", "--estado", estado, "resultado")[1])["aviso"] == "Descreva o vídeo primeiro."
+    t = turno("turno", "--", "um cachorro correndo na praia")
+    assert "assunto    um cachorro" in t["ficha"] and t["prompt"] and t["parametros"] == "1280*704 · 24 fps · 121 quadros"
+    t = turno("turno", "--", "/pronto")
+    assert t["dialogo"][-1]["texto"].startswith("Pronto!")
+    t = turno("turno", "--", "/llm", "Nenhum .gguf em Modelos/llm")
+    assert t["dialogo"][-2:] == [{"papel": "usuario", "texto": "/llm"}, {"papel": "assistente", "texto": "Nenhum .gguf em Modelos/llm"}]
+    t = turno("resultado", "--refinar")
+    assert t["aviso"].startswith("Não foi possível: refino exige o LLM local")
+    t = turno("resultado", "--salvar", str(tmp_path / "proj"))
+    assert t["salvo"].startswith(str(tmp_path / "proj" / "prompts")) and t["doc"]["formato"] == "minivideo-prompt/1"

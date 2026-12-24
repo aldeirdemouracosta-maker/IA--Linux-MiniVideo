@@ -19,6 +19,7 @@ pub mod executor;
 #[allow(dead_code)]
 pub mod json;
 pub mod modelos;
+pub mod prompts;
 pub mod rede;
 pub mod regex;
 pub mod sha256;

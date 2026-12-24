@@ -158,6 +158,33 @@ def test_tui_assistente_de_prompts(ws_with_video):
         t.close()
 
 
+def test_tui_assistente_envia_ao_terminal_e_llm_sem_modelo(ws_with_video):
+    t = Tui(ws_with_video.root)
+    try:
+        assert t.wait_for("Q Sair")
+        t.send(TAB)
+        t.send("C", 0.8)
+        assert t.wait_for("Assistente de prompts")
+        t.send("/llm", 0.3)
+        t.send(ENTER, 1.0)
+        assert t.wait_for("Nenhum .gguf em Modelos/llm")
+        t.send("/enviar", 0.3)
+        t.send(ENTER, 0.8)
+        assert t.wait_for("Descreva o vídeo primeiro.")
+        t.send("uma praia ao pôr do sol", 0.3)
+        t.send(ENTER, 0.8)
+        t.send("/enviar", 0.3)
+        t.send(ENTER, 1.0)
+        assert t.wait_for("Plano dos especialistas (nada foi executado)")
+        assert "REJEITADO c1/gerar_video" in t.text()
+        t.send(ESC, 0.8)
+        assert t.wait_for("Assistente de prompts")
+        t.send(ESC, 0.8)
+        assert not os.listdir(ws_with_video.path("Saidas"))
+    finally:
+        t.close()
+
+
 def test_tui_atualizacoes_indice_e_recusas(ws_with_video):
     pasta = os.path.join(ws_with_video.root, "Ferramentas", "_atualizacoes")
     os.makedirs(pasta, exist_ok=True)
