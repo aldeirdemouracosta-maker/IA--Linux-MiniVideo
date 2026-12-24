@@ -88,8 +88,8 @@ pub const MOTORES: [Motor; 12] = [
     m("rife-ncnn-vulkan", "RIFE v4.6 (ncnn)", &["interpolador"], &["vulkan"], Some(1000), "estavel", true, "MIT"),
     m("realesrgan-ncnn-vulkan", "Real-ESRGAN (ncnn)", &["upscaler"], &["vulkan"], Some(1000), "estavel", true, "BSD-3-Clause"),
     m("llama.cpp", "llama.cpp + Qwen3 (GGUF)", &["diretor", "editor"], &["cpu", "vulkan", "cuda"], Some(1500), "estavel", true, "MIT"),
-    m("stable-diffusion.cpp", "stable-diffusion.cpp", &["quadro_chave"], &["cpu", "vulkan", "cuda"], Some(4000), "experimental",
-      false, "MIT"),
+    m("stable-diffusion.cpp", "stable-diffusion.cpp (Wan2.2 TI2V 5B)", &["gerador", "quadro_chave"], &["cpu", "vulkan", "cuda"],
+      Some(6000), "experimental", false, "MIT"),
     m("wan2.1-vace-1.3b", "Wan2.1 VACE 1.3B", &["gerador", "editor_generativo"], &["cuda"], Some(12000), "futuro", false,
       "Apache-2.0 (código VACE)"),
     m("editctrl-1.3b", "EditCtrl (Wan2.1 VACE 1.3B)", &["editor_generativo"], &["cuda"], Some(12000), "futuro", false, "Apache-2.0"),
@@ -365,6 +365,7 @@ pub fn motor_de(agente: &str, a: Option<&Atribuicao>) -> String {
             "whisper-cli" | "whisper-cpp" => Some("whisper.cpp"),
             "rife-ncnn-vulkan" => Some("rife-ncnn-vulkan"),
             "realesrgan-ncnn-vulkan" => Some("realesrgan-ncnn-vulkan"),
+            "sd-cli" => Some("stable-diffusion.cpp"),
             _ => None,
         };
         if let Some(m) = m {
@@ -1255,11 +1256,20 @@ pub struct ResultadoEsp {
     pub saida_sha256: Option<String>,
 }
 
+pub const SEM_ENTRADA: &str = "sem vídeo de entrada: selecione um vídeo para editar (só a geração de vídeo dispensa entrada)";
+
+/// Toda cena começa gerando o vídeo (stable-diffusion.cpp): o plano não precisa de entrada.
+pub fn so_geracao(tarefas: &[Tarefa]) -> bool {
+    let mut cenas: Vec<&str> = tarefas.iter().map(|x| x.cena.as_str()).collect();
+    cenas.dedup();
+    !cenas.is_empty() && cenas.iter().all(|c| tarefas.iter().find(|x| x.cena == *c).map_or(false, |x| x.agente == "gerador"))
+}
+
 pub fn executar(pl: &PlanoEsp, saida: &str, raiz: &str, permitir_parcial: bool, guard: bool) -> Result<ResultadoEsp, Falha> {
     let t0 = std::time::Instant::now();
-    let Some(entrada) = pl.entrada.as_ref() else {
-        return Err(Falha::Recusado("este protótipo edita um vídeo de entrada; geração sem entrada exige CUDA (futuro)".into()));
-    };
+    if pl.entrada.is_none() && !so_geracao(&pl.tarefas) {
+        return Err(Falha::Recusado(SEM_ENTRADA.into()));
+    }
     if s(&pl.fiscal, "decisao") == "suspender" {
         let mut det = textos(&pl.fiscal, "motivos");
         for x in lista(&pl.fiscal, "tarefas") {
@@ -1286,7 +1296,7 @@ pub fn executar(pl: &PlanoEsp, saida: &str, raiz: &str, permitir_parcial: bool, 
     let mut trechos: Vec<(String, String)> = Vec::new();
     let mut etapas: Vec<Valor> = Vec::new();
     let mut artefatos: Vec<(String, String)> = Vec::new();
-    let caminho = s(entrada, "caminho").to_string();
+    let caminho = pl.entrada.as_ref().map_or(String::new(), |e| s(e, "caminho").to_string());
     let passo = (|| -> Result<Valor, String> {
         for cid in &cenas {
             let bruto = Valor::Lista(tarefas.iter().filter(|x| &x.cena == cid)
@@ -1341,14 +1351,21 @@ pub fn plano_de_registro(reg: &Valor, raiz: &str, reproducao: bool) -> Result<Pl
     let e = validar_editor(reg.get("editor").cloned().unwrap_or(Valor::Nulo), &d).map_err(Falha::Erro)?;
     let ds = dispositivos::detectar();
     let ats = atribuicoes(raiz, &ds);
-    let entrada = reg.get("entrada").filter(|x| **x != Valor::Nulo).cloned();
-    let Some(ent) = entrada.clone().filter(|x| std::path::Path::new(s(x, "caminho")).exists()) else {
-        return Err(Falha::Recusado("entrada original não encontrada".into()));
-    };
-    if sha256::de_arquivo(s(&ent, "caminho")).unwrap_or_default() != s(&ent, "sha256") {
-        return Err(Falha::Recusado("a entrada mudou desde o job original (sha256 diferente)".into()));
-    }
     let tarefas = compilar(&e).map_err(Falha::Erro)?;
+    let entrada = reg.get("entrada").filter(|x| **x != Valor::Nulo).cloned();
+    let ent = match entrada {
+        None if so_geracao(&tarefas) => None,
+        None => return Err(Falha::Recusado("entrada original não encontrada".into())),
+        Some(ent) => {
+            if !std::path::Path::new(s(&ent, "caminho")).exists() {
+                return Err(Falha::Recusado("entrada original não encontrada".into()));
+            }
+            if sha256::de_arquivo(s(&ent, "caminho")).unwrap_or_default() != s(&ent, "sha256") {
+                return Err(Falha::Recusado("a entrada mudou desde o job original (sha256 diferente)".into()));
+            }
+            Some(ent)
+        }
+    };
     let lim = limites_de(reg.get("limites").unwrap_or(&Valor::obj()));
     let job = s(reg, "job_id").to_string();
     let (job_id, fiscal, llm, modo) = if reproducao {
@@ -1359,7 +1376,7 @@ pub fn plano_de_registro(reg: &Valor, raiz: &str, reproducao: bool) -> Result<Pl
     } else {
         (job, reg.get("fiscal").cloned().unwrap_or(Valor::Nulo), lista(reg, "llm").to_vec(), s(reg, "modo_orquestrador").to_string())
     };
-    Ok(PlanoEsp { job_id, pedido: s(reg, "pedido").into(), modo, entrada: Some(ent), diretor: d, editor: e, tarefas, fiscal, limites: lim,
+    Ok(PlanoEsp { job_id, pedido: s(reg, "pedido").into(), modo, entrada: ent, diretor: d, editor: e, tarefas, fiscal, limites: lim,
                   llm, dispositivos: dispositivos_json(&ds), atribuicoes: ats })
 }
 
@@ -1452,6 +1469,58 @@ pub fn mostrar_resultado(r: &ResultadoEsp) -> (i32, String, String) {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    #[test]
+    fn especialistas_geram_sem_entrada() {
+        let _trava = executor::TRAVA_SD_CLI.lock().unwrap_or_else(|e| e.into_inner());
+        if comum::quem("ffmpeg").is_none() {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("mv-esp-gera-{}", std::process::id())).to_string_lossy().into_owned();
+        let _ = fs::remove_dir_all(&d);
+        let raiz = comum::preparar_area(Some(&format!("{}/ws", d))).unwrap();
+        let bin = format!("{}/bin", d);
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(format!("{}/sd-cli", bin), "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) O=\"$2\";; esac; shift; done\n\
+exec ffmpeg -v error -y -f lavfi -i testsrc2=size=64x36:rate=16 -frames:v 33 -c:v mjpeg \"$O\"\n").unwrap();
+        fs::set_permissions(format!("{}/sd-cli", bin), fs::Permissions::from_mode(0o755)).unwrap();
+        for p in ["difusao", "vae", "texto"] {
+            fs::create_dir_all(format!("{}/Modelos/video/{}", raiz, p)).unwrap();
+            fs::write(format!("{}/Modelos/video/{}/x.gguf", raiz, p), "x").unwrap();
+        }
+        // uma pasta na frente do PATH (os outros testes continuam achando o ffmpeg); devolvida no fim
+        let path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{}", bin, path));
+        let ds = vec![Dispositivo::novo("cpu", "cpu", "CPU", None, None),
+                      Dispositivo::novo("amdgpu:card0", "vulkan-dgpu", "RX 580", Some(8192.0), Some("amdgpu"))];
+        let pl = planejar("gere um vídeo de um barco no mar", None, "regras", &raiz, Some(ds.clone()), Some(None)).unwrap();
+        assert!(pl.entrada.is_none() && so_geracao(&pl.tarefas), "{:?}", pl.tarefas.iter().map(|x| &x.agente).collect::<Vec<_>>());
+        assert_eq!(pl.tarefas[0].motor, "stable-diffusion.cpp");
+        // o plano gravado (o que a janela executa com E) volta sem pedir entrada
+        let reg = registro(&pl, None, o(vec![("status", t("simulado"))]), None);
+        let arq = gravar_registro(&raiz, &reg, "plano.json").unwrap();
+        let lido = json::ler(&fs::read_to_string(&arq).unwrap()).unwrap();
+        assert!(matches!(plano_de_registro(&lido, &raiz, false), Ok(p) if p.entrada.is_none()));
+        let saida = format!("{}/barco.mp4", d);
+        let r = executar(&pl, &saida, &raiz, false, false).unwrap_or_else(|_| panic!("recusado"));
+        assert_eq!(r.status, "concluido", "{:?}", r.erro);
+        assert!(executor::sondar(&saida).unwrap().duracao > 1.5);
+        // pedido de edição sem entrada: recusado com a mensagem nova
+        let pl = planejar("normalize o volume", None, "regras", &raiz, Some(ds), Some(None)).unwrap();
+        assert!(matches!(executar(&pl, &saida, &raiz, false, false), Err(Falha::Recusado(m)) if m == SEM_ENTRADA));
+        std::env::set_var("PATH", path);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn so_geracao_dispensa_entrada() {
+        let tf = |c: &str, a: &str| Tarefa { cena: c.into(), agente: a.into(), motor: String::new(), params: vec![] };
+        assert!(so_geracao(&[tf("c1", "gerador"), tf("c1", "exportador"), tf("c2", "gerador"), tf("c2", "exportador")]));
+        assert!(!so_geracao(&[tf("c1", "gerador"), tf("c1", "exportador"), tf("c2", "audio"), tf("c2", "exportador")]));
+        assert!(!so_geracao(&[tf("c1", "cortador"), tf("c1", "exportador")]));
+        assert!(!so_geracao(&[]));
+    }
 
     #[test]
     fn diretor_divide_cenas_e_cria_criterios() {

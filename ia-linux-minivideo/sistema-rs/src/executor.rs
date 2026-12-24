@@ -376,6 +376,45 @@ impl Executor {
 
     // ---------------- etapas ----------------
 
+    /// Gera um clipe com o stable-diffusion.cpp (`sd-cli -M vid_gen`, Vulkan). Pesos em Modelos/video/:
+    /// difusao/ (Wan2.2 TI2V 5B, GGUF ou safetensors), vae/ (wan2.2_vae) e texto/ (UMT5-XXL).
+    /// Saída .avi (MJPEG, sem depender do FFmpeg dentro do sd-cli); o exportador recodifica.
+    fn gerador(&self, n: usize, e: &Etapa, ctx: &mut Ctx) -> Result<String, String> {
+        let pastas = agentes::pastas_de_modelos(&self.raiz);
+        let primeiro = |p: &str| pastas.iter().flat_map(|b| agentes::glob(b, p)).next();
+        let difusao = self.pesos("gerador").into_iter().next().ok_or("pesos ausentes em Modelos/video/difusao/")?;
+        let vae = primeiro("video/vae/*").ok_or("pesos ausentes em Modelos/video/vae/")?;
+        let texto = primeiro("video/texto/*").ok_or("pesos ausentes em Modelos/video/texto/")?;
+        let prompt = e.texto("prompt", "");
+        if prompt.trim().is_empty() {
+            return Err("gerador: prompt vazio".into());
+        }
+        let nome = difusao.rsplit('/').next().unwrap_or("").to_lowercase();
+        let rapido = nome.contains("fastwan");
+        let out = format!("{}/{:02}_gerador.avi", self.job_dir, n);
+        let mut cmd: Vec<String> = [self.ferramenta("gerador")?.as_str(), "-M", "vid_gen", "--diffusion-model", &difusao, "--vae", &vae,
+                                    "--t5xxl", &texto, "-p", &prompt].iter().map(|x| x.to_string()).collect();
+        // FastWan: 3 passos destilados (LCM, sigmas fixos); Wan2.2 TI2V comum: euler, CFG 6, flow-shift 3.
+        let perfil: &[&str] = if rapido {
+            &["--sampling-method", "lcm", "--steps", "3", "--cfg-scale", "1", "--sigmas", "1,0.757,0.522,0"]
+        } else {
+            &["--sampling-method", "euler", "--steps", "20", "--cfg-scale", "6", "--flow-shift", "3"]
+        };
+        cmd.extend(perfil.iter().map(|x| x.to_string()));
+        // 8 GB de VRAM (RX 580): pesos que não cabem ficam na RAM, VAE em ladrilhos, 1 GiB de folga.
+        cmd.extend(["-W", "832", "-H", "480", "--video-frames", "33", "--fps", "16", "--offload-to-cpu", "--vae-tiling",
+                    "--max-vram", "-1", "-s", "-1", "-o", &out].iter().map(|x| x.to_string()));
+        let dev = self.dispositivo("gerador");
+        self.rodar(&cmd, "gerador", dev.as_deref())?;
+        if !fs::metadata(&out).map_or(false, |m| m.len() > 0) {
+            return Err(format!("gerador: sd-cli terminou sem criar {}", out));
+        }
+        ctx.notas.push(format!("gerado com stable-diffusion.cpp ({}, 33 quadros 832x480 a 16 fps)",
+                               if rapido { "FastWan, 3 passos" } else { "Wan2.2 TI2V, 20 passos" }));
+        ctx.artefatos.push(("gerado".into(), out.clone()));
+        Ok(out)
+    }
+
     fn cortador(&self, n: usize, e: &Etapa, src: &str, ctx: &mut Ctx) -> Result<String, String> {
         let (ini, fim) = (e.real("inicio", 0.0), e.real("fim", 0.0));
         let dur = fim - ini;
@@ -574,6 +613,7 @@ impl Executor {
 
     fn etapa(&mut self, n: usize, e: &Etapa, src: &str, ctx: &mut Ctx, saida: &str) -> Result<String, String> {
         match e.agente.as_str() {
+            "gerador" => self.gerador(n, e, ctx),
             "cortador" => self.cortador(n, e, src, ctx),
             "silencios" => self.silencios(n, e, src, ctx),
             "audio" => self.audio(n, e, src, ctx),
@@ -612,7 +652,9 @@ impl Executor {
             r.erro = Some(e);
             return r;
         }
-        if !std::path::Path::new(entrada).is_file() {
+        // A geração cria o vídeo: o plano que começa por ela não precisa de entrada.
+        let gera = plano.etapas.first().map_or(false, |e| e.agente == "gerador");
+        if !gera && !std::path::Path::new(entrada).is_file() {
             r.erro = Some(format!("entrada não existe: {}", entrada));
             return r;
         }
@@ -623,10 +665,14 @@ impl Executor {
         let mut falha = None;
         for (i, e) in plano.etapas.iter().enumerate() {
             let t0 = Instant::now();
-            let passo = sondar(&src).and_then(|info| {
-                ctx.info = info;
+            let passo = if e.agente == "gerador" {
                 self.etapa(i + 1, e, &src, &mut ctx, saida)
-            });
+            } else {
+                sondar(&src).and_then(|info| {
+                    ctx.info = info;
+                    self.etapa(i + 1, e, &src, &mut ctx, saida)
+                })
+            };
             match passo {
                 Ok(s) => {
                     src = s;
@@ -665,6 +711,10 @@ impl Executor {
         r
     }
 }
+
+/// Testes que dependem de qual `sd-cli` está no PATH do processo rodam um de cada vez.
+#[cfg(test)]
+pub static TRAVA_SD_CLI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod testes {
@@ -718,6 +768,78 @@ while [ "$1" != "--" ]; do shift; done; shift; exec "$@""#, d));
         let r = ex.executar(&plano, &src, &format!("{}/out2.mp4", d), Some("mem1"));
         assert!(!r.ok && r.erro.as_deref().unwrap_or("").contains("memória acima do limite (0 MiB)"), "{:?}", r.erro);
         std::env::remove_var("MINIVIDEO_GUARD_BIN");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn gerador_chama_sd_cli_sem_entrada_e_exporta_mp4() {
+        let _trava = TRAVA_SD_CLI.lock().unwrap_or_else(|e| e.into_inner());
+        if comum::quem("ffmpeg").is_none() {
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("mv-gera-{}", std::process::id())).to_string_lossy().into_owned();
+        let _ = fs::remove_dir_all(&d);
+        let raiz = comum::preparar_area(Some(&format!("{}/ws", d))).unwrap();
+        fs::create_dir_all(format!("{}/bin", d)).unwrap();
+        let ds = vec![crate::dispositivos::Dispositivo::novo("cpu", "cpu", "CPU", None, None),
+                      crate::dispositivos::Dispositivo::novo("amdgpu:card0", "vulkan-dgpu", "RX 580", Some(8192.0), Some("amdgpu"))];
+        let pastas = agentes::pastas_de_modelos(&raiz);
+        let extras = [format!("{}/bin", d)];
+        let g = agentes::agente("gerador").unwrap();
+        // sem sd-cli e sem pesos: indisponível, dizendo o que falta
+        let a = agentes::rotear(g, &ds, &pastas, &extras);
+        assert!(!a.disponivel);
+        for falta in ["ferramenta ausente: sd-cli", "Modelos/video/difusao/*", "Modelos/video/vae/*", "Modelos/video/texto/*"] {
+            assert!(a.motivos.iter().any(|m| m.contains(falta)), "{:?}", a.motivos);
+        }
+        // sd-cli falso: anota os argumentos e grava um .avi curto com o ffmpeg
+        script(&format!("{}/bin/sd-cli", d), &format!(r#"echo "$@" > {}/sd.args
+while [ $# -gt 0 ]; do case "$1" in -o) O="$2";; esac; shift; done
+exec ffmpeg -v error -y -f lavfi -i testsrc2=size=64x36:rate=16 -frames:v 33 -c:v mjpeg "$O""#, d));
+        for (pasta, nome) in [("difusao", "Wan2.2-TI2V-5B-Q4_K_M.gguf"), ("vae", "wan2.2_vae.safetensors"), ("texto", "umt5-xxl-encoder-Q8_0.gguf")] {
+            fs::create_dir_all(format!("{}/Modelos/video/{}", raiz, pasta)).unwrap();
+            fs::write(format!("{}/Modelos/video/{}/{}", raiz, pasta, nome), "x").unwrap();
+        }
+        let a = agentes::rotear(g, &ds, &pastas, &extras);
+        assert!(a.disponivel, "{:?}", a.motivos);
+        assert_eq!(a.dispositivo.as_ref().unwrap().id, "amdgpu:card0");
+        assert!(a.motivos.iter().any(|m| m.starts_with("experimental:")));
+        // GPU pequena demais: recusa
+        let pequena = vec![crate::dispositivos::Dispositivo::novo("amdgpu:card0", "vulkan-dgpu", "RX 560", Some(4096.0), Some("amdgpu"))];
+        assert!(!agentes::rotear(g, &pequena, &pastas, &extras).disponivel);
+
+        let ats = agentes::rotear_todos(&ds, &pastas, &extras);
+        let plano = agentes::planejar_regras("crie um vídeo de um gato andando na praia");
+        assert_eq!(plano.etapas.iter().map(|e| e.agente.as_str()).collect::<Vec<_>>(), ["gerador", "exportador"]);
+        let mut ex = Executor::novo(&raiz, ats, false);
+        ex.preferir_vaapi = false;
+        let saida = format!("{}/gato.mp4", d);
+        let r = ex.executar(&plano, "", &saida, Some("gera1"));
+        assert!(r.ok, "{:?}", r.erro);
+        let info = sondar(&saida).unwrap();
+        assert_eq!(info.altura, Some(36));
+        assert!((info.duracao - 33.0 / 16.0).abs() < 0.2, "{}", info.duracao);
+        let args = fs::read_to_string(format!("{}/sd.args", d)).unwrap();
+        for x in ["-M vid_gen --diffusion-model ", "/Modelos/video/difusao/Wan2.2-TI2V-5B-Q4_K_M.gguf --vae ",
+                  "-p crie um vídeo de um gato andando na praia --sampling-method euler --steps 20 --cfg-scale 6 --flow-shift 3",
+                  "--video-frames 33 --fps 16 --offload-to-cpu --vae-tiling --max-vram -1"] {
+            assert!(args.contains(x), "{} não está em {}", x, args);
+        }
+        assert!(r.notas.iter().any(|n| n.contains("Wan2.2 TI2V, 20 passos")), "{:?}", r.notas);
+
+        // FastWan: perfil de 3 passos
+        fs::remove_file(format!("{}/Modelos/video/difusao/Wan2.2-TI2V-5B-Q4_K_M.gguf", raiz)).unwrap();
+        fs::write(format!("{}/Modelos/video/difusao/fastwan_ti2v_5b_q8_0.gguf", raiz), "x").unwrap();
+        let ats = agentes::rotear_todos(&ds, &pastas, &extras);
+        let mut ex = Executor::novo(&raiz, ats, false);
+        ex.preferir_vaapi = false;
+        assert!(ex.executar(&plano, "", &format!("{}/gato2.mp4", d), Some("gera2")).ok);
+        let args = fs::read_to_string(format!("{}/sd.args", d)).unwrap();
+        assert!(args.contains("--sampling-method lcm --steps 3 --cfg-scale 1 --sigmas 1,0.757,0.522,0"), "{}", args);
+
+        // editar sem entrada continua recusado
+        let r = ex.executar(&agentes::planejar_regras("normalize o volume"), "", &format!("{}/x.mp4", d), Some("gera3"));
+        assert_eq!(r.erro.as_deref(), Some("entrada não existe: "));
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -118,7 +118,7 @@ def test_editor_uses_only_registered_and_available(ws):
         assert op["agente"] in motores.BY_ID[op["motor"]].agentes
     rej = {(r["cena"], r["objetivo"]) for r in e["rejeitados"]}
     assert ("c2", "transcrever") in rej and ("c2", "legendar") in rej and ("c2", "gerar_video") in rej
-    assert any("CUDA" in r["motivo"] for r in e["rejeitados"] if r["objetivo"] == "gerar_video")
+    assert any("ferramenta ausente: sd-cli" in r["motivo"] for r in e["rejeitados"] if r["objetivo"] == "gerar_video")
     # harmonização: c2 também normaliza o áudio (continuidade de loudness)
     assert any(o["cena"] == "c2" and o["agente"] == "audio" for o in e["operacoes"])
 

@@ -24,6 +24,7 @@ OBJETIVO_AGENTE = {
 FERRAMENTA_MOTOR = {
     "ffmpeg": "ffmpeg", "auto-editor": "auto-editor", "whisper-cli": "whisper.cpp", "whisper-cpp": "whisper.cpp",
     "rife-ncnn-vulkan": "rife-ncnn-vulkan", "realesrgan-ncnn-vulkan": "realesrgan-ncnn-vulkan",
+    "sd-cli": "stable-diffusion.cpp",
 }
 MOTOR_GENERATIVO_PADRAO = {"gerador": "wan2.1-vace-1.3b", "editor_generativo": "wan2.1-vace-1.3b"}
 

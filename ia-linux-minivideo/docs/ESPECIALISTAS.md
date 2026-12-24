@@ -136,7 +136,7 @@ Achados que o Continuísta revelou e que foram corrigidos no executor:
 | rife-ncnn-vulkan | – | sim | – | 1000 MiB | estável | sim |
 | realesrgan-ncnn-vulkan | – | sim | – | 1000 MiB | estável | sim |
 | llama.cpp (Qwen3) | sim | sim | sim | 1500 MiB | estável | sim |
-| stable-diffusion.cpp | sim | sim | sim | 4000 MiB | experimental | não |
+| stable-diffusion.cpp (gerador) | sim | sim | sim | 6000 MiB | experimental | não (tecla U) |
 | wan2.1-vace-1.3b | – | – | sim | 12000 MiB* | futuro | não |
 | editctrl-1.3b | – | – | sim | 12000 MiB* | futuro | não |
 | dfvedit-wan-1.3b | – | – | sim | 12000 MiB* | futuro | não |
@@ -166,8 +166,10 @@ Achados que o Continuísta revelou e que foram corrigidos no executor:
 ## 8. Pendente (objetivo)
 
 1. **Adapters generativos CUDA** (Wan2.1 VACE 1.3B, EditCtrl, DFVEdit,
-   LTX-2, Wan2.2): catalogados no registro, mas sem execução. Exigem GPU
-   NVIDIA e o código `mini-ia-videos`.
+   LTX-2, Wan2.2 oficial): catalogados no registro, mas sem execução. Exigem
+   GPU NVIDIA e o código `mini-ia-videos`. A geração de texto para vídeo já
+   tem um caminho no Vulkan: o agente Gerador com stable-diffusion.cpp
+   (`docs/GERADOR.md`), ainda não validado na RX 580.
 2. **Diretor/Editor com Qwen real:** o contrato foi testado com servidor
    falso. Ainda não rodou com Qwen3-0.6B ou 1.7B de verdade na RX 580.
 3. **Máscaras** (necessárias para EditCtrl/VACE inpainting): sem editor de

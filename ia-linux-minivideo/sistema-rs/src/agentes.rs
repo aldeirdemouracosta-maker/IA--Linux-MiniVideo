@@ -48,8 +48,8 @@ pub const AGENTES: [Agente; 13] = [
        Some("realesrgan/models/*.param"), "estavel", false),
     ag("escala", "Escala", "muda resolução sem IA (lanczos)", &["ffmpeg"], "cpu", 0, None, "estavel", false),
     ag("exportador", "Exportador", "codifica o vídeo final (H.264)", &["ffmpeg"], "cpu", 0, None, "estavel", false),
-    ag("gerador", "Gerador de vídeo", "cria vídeo a partir de texto (Wan2.1 / LTX-Video)", &["mini-ia-videos"], "cuda", 12000,
-       None, "futuro", false),
+    ag("gerador", "Gerador de vídeo", "cria vídeo a partir de texto (Wan2.2 TI2V 5B, stable-diffusion.cpp)", &["sd-cli"],
+       "vulkan", 6000, Some("video/difusao/*"), "experimental", false),
     ag("editor_generativo", "Editor generativo", "troca fundo, remove objetos (VACE/DFVEdit/EditCtrl)", &["mini-ia-videos"],
        "cuda", 12000, None, "futuro", false),
 ];
@@ -122,6 +122,15 @@ pub fn glob(base: &str, padrao: &str) -> Vec<String> {
     atuais
 }
 
+/// Pesos que o agente também exige além de `pesos` (o primeiro arquivo de cada um é usado).
+/// Gerador: Wan2.2 = modelo de difusão + VAE + codificador de texto UMT5-XXL, cada um na sua pasta.
+pub fn pesos_extras(id: &str) -> &'static [&'static str] {
+    match id {
+        "gerador" => &["video/vae/*", "video/texto/*"],
+        _ => &[],
+    }
+}
+
 pub fn achar_pesos(a: &Agente, pastas: &[String]) -> Vec<String> {
     let Some(p) = a.pesos else { return vec![] };
     let mut r: Vec<String> = pastas.iter().flat_map(|b| glob(b, p)).collect();
@@ -157,6 +166,13 @@ pub fn rotear(a: &'static Agente, ds: &[Dispositivo], pastas: &[String], extras:
     if a.pesos.is_some() && pesos.is_empty() {
         motivos.push(format!("pesos ausentes em Modelos/{}", a.pesos.unwrap_or("")));
     }
+    let mut faltam_extras = false;
+    for p in pesos_extras(a.id) {
+        if pastas.iter().all(|b| glob(b, p).is_empty()) {
+            motivos.push(format!("pesos ausentes em Modelos/{}", p));
+            faltam_extras = true;
+        }
+    }
     let mut escolhido = None;
     for d in candidatos(a, ds) {
         if d.tipo != "cpu" && a.vram_min_mib > 0 {
@@ -181,9 +197,12 @@ pub fn rotear(a: &'static Agente, ds: &[Dispositivo], pastas: &[String], extras:
         Some(d) if d.tipo == "vulkan-sw" => motivos.push("Vulkan por software: muito lento, só para teste".into()),
         _ => {}
     }
-    let disponivel = ferramenta.is_some() && escolhido.is_some() && !(a.pesos.is_some() && pesos.is_empty());
+    let disponivel = ferramenta.is_some() && escolhido.is_some() && !(a.pesos.is_some() && pesos.is_empty()) && !faltam_extras;
     if a.estado == "futuro" && disponivel {
         motivos.push("recurso futuro: exige validação física em GPU CUDA".into());
+    }
+    if a.estado == "experimental" && disponivel {
+        motivos.push("experimental: ainda não validado na RX 580; gera clipes curtos e demora".into());
     }
     Atribuicao { agente: a, dispositivo: escolhido, ferramenta, disponivel, motivos }
 }
@@ -668,8 +687,12 @@ mod testes {
     fn roteamento() {
         let ds = vec![dev("cpu", "cpu", None), dev("amdgpu:card1", "vulkan-apu", Some(512.0)),
                       dev("amdgpu:card0", "vulkan-dgpu", Some(8192.0)), dev("nvidia:0", "cuda", Some(8192.0))];
-        let ger = rotear(agente("gerador").unwrap(), &ds, &[], &[]);
+        let ger = rotear(agente("editor_generativo").unwrap(), &ds, &[], &[]);
         assert!(!ger.disponivel && ger.motivos.iter().any(|m| m.contains("8192 MiB < 12000 MiB")));
+        // gerador (sd-cli, Vulkan): a RX 580 de 8 GB serve; falta ferramenta e pesos
+        let g = rotear(agente("gerador").unwrap(), &ds, &[], &[]);
+        assert_eq!(g.dispositivo.as_ref().unwrap().id, "amdgpu:card0");
+        assert!(!g.disponivel && g.motivos.iter().any(|m| m == "pesos ausentes em Modelos/video/vae/*"));
         let up = rotear(agente("upscaler").unwrap(), &ds, &[], &[]);
         assert_eq!(up.dispositivo.unwrap().id, "amdgpu:card0");
         assert!(up.motivos.iter().any(|m| m.contains("pesos ausentes")));

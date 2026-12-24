@@ -75,17 +75,34 @@ def _fake_tools(tmp_path, names):
     return [str(d)]
 
 
-def test_generative_needs_cuda_12gb(tmp_path):
+def test_generative_edit_needs_cuda_12gb(tmp_path):
     paths = _fake_tools(tmp_path, ["mini-ia-videos"])
     x79 = classify(report([RX580], vk=["RADV POLARIS10"]))
-    a = route(BY_ID["gerador"], x79, [], paths)
+    a = route(BY_ID["editor_generativo"], x79, [], paths)
     assert not a.disponivel and any("CUDA" in m for m in a.motivos)
     small = classify(report([RX580], [RTX8], vk=["RADV"]))
-    a = route(BY_ID["gerador"], small, [], paths)
+    a = route(BY_ID["editor_generativo"], small, [], paths)
     assert not a.disponivel and any("8192 MiB < 12000" in m for m in a.motivos)
     big = classify(report([RX580], [RTX16], vk=["RADV"]))
-    a = route(BY_ID["gerador"], big, [], paths)
+    a = route(BY_ID["editor_generativo"], big, [], paths)
     assert a.disponivel and a.device.id == "nvidia:0" and any("futuro" in m for m in a.motivos)
+
+
+def test_gerador_sd_cpp_on_rx580_needs_three_weights(tmp_path):
+    """Gerador = stable-diffusion.cpp no Vulkan: a RX 580 (8 GB) serve; exige difusão, VAE e texto."""
+    paths = _fake_tools(tmp_path, ["sd-cli"])
+    x79 = classify(report([RX580], vk=["RADV POLARIS10"]))
+    modelos = tmp_path / "Modelos"
+    a = route(BY_ID["gerador"], x79, [str(modelos)], paths)
+    assert not a.disponivel and a.device.id.startswith("amdgpu")
+    assert [m for m in a.motivos if m.startswith("pesos")] == [
+        "pesos ausentes em Modelos/video/difusao/*", "pesos ausentes em Modelos/video/vae/*",
+        "pesos ausentes em Modelos/video/texto/*"]
+    for pasta in ("difusao", "vae", "texto"):
+        (modelos / "video" / pasta).mkdir(parents=True)
+        (modelos / "video" / pasta / "x.gguf").write_bytes(b"x")
+    a = route(BY_ID["gerador"], x79, [str(modelos)], paths)
+    assert a.disponivel and any(m.startswith("experimental:") for m in a.motivos)
 
 
 def test_vulkan_agents_prefer_amd_dgpu_then_apu(tmp_path):

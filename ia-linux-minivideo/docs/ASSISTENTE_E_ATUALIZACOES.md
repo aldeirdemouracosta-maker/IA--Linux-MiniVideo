@@ -65,10 +65,10 @@ em `Modelos/llm/` (veja a tecla M).
 - O prompt negativo do Wan é uma tradução reduzida da lista padrão do
   projeto Wan (Apache-2.0).
 
-> **Limite desta máquina:** Wan e LTX exigem NVIDIA CUDA (12 GB ou mais).
-> Na RX 580 o assistente **prepara e guarda** o prompt; `/enviar` mostra o
-> plano, e o Editor recusa a geração explicando que falta CUDA. O mesmo
-> arquivo JSON serve depois na máquina CUDA.
+> **Limite desta máquina:** o Wan e o LTX oficiais (PyTorch) exigem NVIDIA
+> CUDA. Na RX 580 a geração passa pelo stable-diffusion.cpp no Vulkan
+> (agente Gerador, experimental, `docs/GERADOR.md`): sem `sd-cli` e os três
+> pesos em `Modelos/video/`, o Editor recusa a geração e diz o que falta.
 
 **Referências usadas (sem copiar código):**
 - o extensor de prompts do Wan2.2 (`wan/utils/prompt_extend.py`,

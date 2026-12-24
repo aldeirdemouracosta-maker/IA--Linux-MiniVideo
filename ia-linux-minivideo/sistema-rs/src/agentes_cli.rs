@@ -308,7 +308,8 @@ fn especialistas(raiz: &str, pos: &[String], o: Opcoes) -> i32 {
                 return erro("the following arguments are required: entrada, pedido");
             };
             let Some(saida) = o.saida else { return erro("the following arguments are required: -o/--saida") };
-            let pl = match esp::planejar(pedido, Some(entrada), &o.orq, raiz, None, None) {
+            // "-" = sem entrada (só serve para gerar vídeo)
+            let pl = match esp::planejar(pedido, Some(entrada.as_str()).filter(|e| *e != "-"), &o.orq, raiz, None, None) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("minivideo-agentes: não foi possível planejar: {}", e);

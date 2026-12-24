@@ -45,8 +45,8 @@ registrado · **próximo** = recomendado, ainda não integrado ·
   o único caminho de geração sem CUDA, mas o próprio projeto registra
   desempenho fraco do Wan em Vulkan e regressões recentes de memória
   ([issue #1976](https://github.com/leejet/stable-diffusion.cpp/issues/1976)).
-  Candidato a agente "quadro-chave" (imagem SD1.5/SDXL-Turbo quantizada),
-  não a gerador de vídeo nesta GPU.
+  Agora é o agente Gerador (experimental, `docs/GERADOR.md`): o `sd-cli`
+  vem pela tecla U e os pesos à mão; falta medir na RX 580.
 
 ## Evitar nesta máquina
 

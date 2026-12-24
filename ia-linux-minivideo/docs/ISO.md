@@ -21,11 +21,11 @@ os serviços `ai-core`/`ia-shell` da base.
 │ Agentes: cortador, silencios (auto-editor), audio, cenas,   │
 │ transcritor (whisper.cpp), legendas, interpolador (RIFE),   │
 │ upscaler (Real-ESRGAN), escala, exportador (x264/VA-API),   │
-│ coordenador (llama.cpp + Qwen3) · gerador/editor (CUDA)     │
+│ coordenador (llama.cpp + Qwen3) · gerador (sd.cpp, Vulkan)  │
 │ Hardware Safety Guard (somente leitura) sobre cada job GPU  │
 ├─────────────────────────────────────────────────────────────┤
 │ FFmpeg 6.1 · mpv (DRM) · Mesa 26.1 RADV + radeonsi VA-API   │
-│ Vulkan loader · ALSA · Python 3 (curses) · glibc 2.44       │
+│ Vulkan loader · ALSA · glibc 2.44 · ferramentas em Rust     │
 ├─────────────────────────────────────────────────────────────┤
 │ Kernel 6.18.52 do IA Linux Minimal (config + physical)      │
 │ + linux-minivideo.fragment (aditivo: áudio, initrd, fbcon,  │
@@ -92,7 +92,8 @@ Onde ficam os modelos:
 | Upscaler (Real-ESRGAN) | `/usr/share/minivideo/modelos/realesrgan/models` | sim |
 | Transcritor | `Modelos/whisper/ggml-*.bin` | não (ex.: `ggml-small.bin`) |
 | Coordenador | `Modelos/llm/*.gguf` | não (Qwen3-1.7B ou 0.6B) |
-| Gerador/editor | via `mini-ia-videos` + CUDA | não (futuro) |
+| Gerador | `Modelos/video/{difusao,vae,texto}/` + `sd-cli` pela tecla U | não (experimental, `docs/GERADOR.md`) |
+| Editor generativo | via `mini-ia-videos` + CUDA | não (futuro) |
 
 ## Boot: BIOS/legado e UEFI no mesmo ISO
 

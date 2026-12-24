@@ -103,7 +103,7 @@ def test_tui_prompt_terminal_explains_before_running(ws_with_video):
         assert t.wait_for("Plano dos especialistas (nada foi executado)")
         screen = t.text()
         assert "DIRETOR" in screen and "REJEITADO c1/gerar_video" in screen
-        assert "CUDA" in screen
+        assert "ferramenta ausente: sd-cli" in screen  # gerador = stable-diffusion.cpp (tecla U)
         assert "planejando" not in screen and "pronto (nada foi executado)" in screen
         t.send("e", 1.0)  # etapa bloqueada: não pode executar
         t.send(ESC)

@@ -786,6 +786,13 @@ impl App {
 
     /// T: pedido → Diretor, Editor e Fiscal (JSON validado) → plano explicado → E executa
     /// em segundo plano o mesmo plano que foi mostrado.
+    /// Midia/gerado-NNN.mp4, o primeiro nome livre.
+    fn saida_gerada(&self) -> String {
+        let midia = self.ws.pasta("Midia");
+        (1..10000).map(|i| format!("{}/gerado-{:03}.mp4", midia, i))
+            .find(|p| !std::path::Path::new(p).exists()).unwrap_or_else(|| format!("{}/gerado.mp4", midia))
+    }
+
     fn terminal(&mut self, pedido: Option<String>) {
         let entrada = self.b.selecionado().filter(|e| e.tipo() == "vídeo").map(|e| e.caminho.clone());
         let pedido = match pedido {
@@ -824,6 +831,11 @@ impl App {
             Some(e) => {
                 let s = self.saida_padrao(e);
                 (format!("Entrada: {}\nSaída:   {}", e, s), "E executar · Esc cancelar", Some(s))
+            }
+            // Gerar vídeo (stable-diffusion.cpp) não precisa de entrada: o clipe novo vai para Midia/.
+            None if fs::read_to_string(&plano).map_or(false, |t| so_geracao(&t)) => {
+                let s = self.saida_gerada();
+                (format!("Geração de vídeo (sem entrada)\nSaída:   {}", s), "E gerar · Esc cancelar", Some(s))
             }
             None => ("Para executar, selecione um vídeo na lista de arquivos antes de abrir o terminal.".to_string(), "Esc fechar", None),
         };
@@ -1344,4 +1356,20 @@ fn valor_curto(v: &Valor) -> String {
         Valor::Texto(t) => t.clone(),
         outro => outro.escrever(),
     }
+}
+
+/// O plano (texto JSON do job gravado em Jobs/) só gera: cada cena começa pelo agente "gerador".
+fn so_geracao(plano: &str) -> bool {
+    let Ok(v) = json::ler(plano) else { return false };
+    let Some(Valor::Lista(ops)) = v.get("editor").and_then(|e| e.get("operacoes")) else { return false };
+    let mut vistas: Vec<&str> = Vec::new();
+    let mut ok = !ops.is_empty();
+    for op in ops {
+        let cena = op.get("cena").and_then(Valor::texto).unwrap_or("");
+        if !vistas.contains(&cena) {
+            vistas.push(cena);
+            ok &= op.get("agente").and_then(Valor::texto) == Some("gerador");
+        }
+    }
+    ok
 }

@@ -204,7 +204,8 @@ def executar(plano: PlanoEspecialistas, saida: str, ws: Optional[Workspace] = No
     ws = ws or Workspace()
     t0 = time.time()
     if plano.entrada is None:
-        raise Recusado("este protótipo edita um vídeo de entrada; geração sem entrada exige CUDA (futuro)")
+        # (a geração sem entrada só existe na versão Rust, a que vai no ISO)
+        raise Recusado("sem vídeo de entrada: selecione um vídeo para editar (só a geração de vídeo dispensa entrada)")
     if plano.fiscal["decisao"] == "suspender":
         reg = registro(plano, None, {"status": "recusado", "motivo": "Fiscal suspendeu",
                                      "detalhes": plano.fiscal["motivos"] +

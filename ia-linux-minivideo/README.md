@@ -69,7 +69,8 @@ motivo quando falta ferramenta, pesos, driver ou VRAM.
 | Transcritor | whisper.cpp | Vulkan → CPU |
 | Interpolador | rife-ncnn-vulkan | Vulkan |
 | Upscaler IA | realesrgan-ncnn-vulkan | Vulkan |
-| Gerador de vídeo, Editor generativo | mini-ia-videos (Wan/LTX/VACE/DFVEdit/EditCtrl) | **CUDA ≥ 12 GB** (futuro) |
+| Gerador de vídeo | stable-diffusion.cpp (`sd-cli`, Wan2.2 TI2V 5B em GGUF), instalado pela tecla U | Vulkan ≥ 6 GB (**experimental**, ver `docs/GERADOR.md`) |
+| Editor generativo | mini-ia-videos (VACE/DFVEdit/EditCtrl) | **CUDA ≥ 12 GB** (futuro) |
 
 Os dispositivos são classificados como `cpu`, `vulkan-dgpu` (RX 580),
 `vulkan-apu` (APU AMD), `cuda` (NVIDIA) e `vulkan-sw` (llvmpipe, só para

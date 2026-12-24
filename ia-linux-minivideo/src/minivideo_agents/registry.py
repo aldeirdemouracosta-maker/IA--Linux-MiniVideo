@@ -46,8 +46,8 @@ AGENTS: List[Agent] = [
           ["realesrgan-ncnn-vulkan"], "vulkan", 1000, "realesrgan/models/*.param"),
     Agent("escala", "Escala", "muda resolução sem IA (lanczos)", ["ffmpeg"], "cpu"),
     Agent("exportador", "Exportador", "codifica o vídeo final (H.264)", ["ffmpeg"], "cpu"),
-    Agent("gerador", "Gerador de vídeo", "cria vídeo a partir de texto (Wan2.1 / LTX-Video)",
-          ["mini-ia-videos"], "cuda", 12000, None, "futuro"),
+    Agent("gerador", "Gerador de vídeo", "cria vídeo a partir de texto (Wan2.2 TI2V 5B, stable-diffusion.cpp)",
+          ["sd-cli"], "vulkan", 6000, "video/difusao/*", "experimental"),
     Agent("editor_generativo", "Editor generativo", "troca fundo, remove objetos (VACE/DFVEdit/EditCtrl)",
           ["mini-ia-videos"], "cuda", 12000, None, "futuro"),
 ]
@@ -101,6 +101,10 @@ def _candidates(agent: Agent, devices: List[Device]) -> List[Device]:
     return gpus
 
 
+# Pesos exigidos além de ``pesos`` (gerador: VAE e codificador de texto do Wan2.2).
+PESOS_EXTRAS: Dict[str, List[str]] = {"gerador": ["video/vae/*", "video/texto/*"]}
+
+
 def route(agent: Agent, devices: List[Device], models_dirs: Sequence[str] = (SYSTEM_MODELS,),
           extra_paths: Sequence[str] = ()) -> Assignment:
     motivos: List[str] = []
@@ -110,6 +114,11 @@ def route(agent: Agent, devices: List[Device], models_dirs: Sequence[str] = (SYS
     weights = find_weights(agent, models_dirs)
     if agent.pesos and not weights:
         motivos.append(f"pesos ausentes em Modelos/{agent.pesos}")
+    faltam_extras = False
+    for p in PESOS_EXTRAS.get(agent.id, []):
+        if not any(sorted(glob.glob(os.path.join(d, p))) for d in models_dirs):
+            motivos.append(f"pesos ausentes em Modelos/{p}")
+            faltam_extras = True
 
     chosen = None
     for dev in _candidates(agent, devices):
@@ -129,9 +138,11 @@ def route(agent: Agent, devices: List[Device], models_dirs: Sequence[str] = (SYS
     elif chosen.kind == "vulkan-sw":
         motivos.append("Vulkan por software: muito lento, só para teste")
 
-    disponivel = tool is not None and chosen is not None and not (agent.pesos and not weights)
+    disponivel = tool is not None and chosen is not None and not (agent.pesos and not weights) and not faltam_extras
     if agent.estado == "futuro" and disponivel:
         motivos.append("recurso futuro: exige validação física em GPU CUDA")
+    if agent.estado == "experimental" and disponivel:
+        motivos.append("experimental: ainda não validado na RX 580; gera clipes curtos e demora")
     return Assignment(agent, chosen, tool, disponivel, motivos)
 
 

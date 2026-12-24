@@ -57,6 +57,13 @@ J="$(ls -d "$W"/ws/Jobs/esp-*/job.json | tail -1)"
 minivideo-agentes --workspace "$W/ws" especialistas reproduzir "$J" -o "$W/rep.mp4" --confirmar \
     > /dev/console 2>&1 || fail "especialistas reproduzir"
 minivideo-agentes motores > /dev/console
+# Gerador (stable-diffusion.cpp): sem sd-cli e sem pesos no ISO, o plano diz o que falta e não roda
+minivideo-agentes --workspace "$W/ws" plano "crie um vídeo de um gato" > "$W/gerador.txt" 2>&1
+cat "$W/gerador.txt" > /dev/console
+grep -q "ferramenta ausente: sd-cli" "$W/gerador.txt" || fail "gerador: plano não explica a falta do sd-cli"
+minivideo-agentes --workspace "$W/ws" executar - "crie um vídeo de um gato" -o "$W/gerado.mp4" --confirmar \
+    > "$W/gerador2.txt" 2>&1 && fail "gerador rodou sem sd-cli"
+grep -q "etapa indisponível: gerador" "$W/gerador2.txt" || fail "gerador: recusa sem motivo"
 minivideo-modelos --workspace "$W/ws" catalogo > /dev/console 2>&1 || fail "minivideo-modelos catalogo"
 
 # Assistente de prompts (perguntas guiadas, sem LLM) e atualizações (sem rede: só o que é local)
