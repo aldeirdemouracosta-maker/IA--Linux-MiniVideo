@@ -79,7 +79,7 @@ def inventario(modelos_dir: str, profundidade: int = 5) -> List[Item]:
     itens: List[Item] = []
     base_depth = modelos_dir.rstrip(os.sep).count(os.sep)
     for cur, dirs, files in os.walk(modelos_dir):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))  # ordem estável (igual à versão Rust)
         if cur.count(os.sep) - base_depth >= profundidade:
             dirs[:] = []
         for f in sorted(files):
