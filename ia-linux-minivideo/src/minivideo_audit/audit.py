@@ -182,9 +182,10 @@ def find_weights(dirs: List[str], max_depth: int = 4, limit: int = 200) -> List[
             continue
         base_depth = base.rstrip(os.sep).count(os.sep)
         for cur, subdirs, files in os.walk(base):
+            subdirs.sort()  # ordem estável (a mesma do minivideo-audit em Rust)
             if cur.count(os.sep) - base_depth >= max_depth:
                 subdirs[:] = []
-            for f in files:
+            for f in sorted(files):
                 for kind, rx in WEIGHT_PATTERNS:
                     if rx.match(f):
                         full = os.path.join(cur, f)
