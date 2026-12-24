@@ -7,6 +7,7 @@
 //! - `minivideo-modelos`: catálogo, inventário, verificação, recomendação e download pedido.
 
 pub mod agentes;
+pub mod atualizar;
 pub mod agentes_cli;
 pub mod audit;
 pub mod comum;
@@ -24,3 +25,4 @@ pub mod rede;
 pub mod regex;
 pub mod sha256;
 pub mod wifi;
+pub mod zip;

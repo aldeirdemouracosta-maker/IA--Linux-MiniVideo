@@ -190,11 +190,8 @@ BR2_PACKAGE_WHISPER_CPP_VULKAN=y
 BR2_PACKAGE_AUTO_EDITOR_BIN=y
 BR2_PACKAGE_RIFE_NCNN_VULKAN_BIN=y
 BR2_PACKAGE_REALESRGAN_NCNN_VULKAN_BIN=y
-# Interface de pastas, agentes, auditoria e Safety Guard
-BR2_PACKAGE_PYTHON3=y
-BR2_PACKAGE_PYTHON3_CURSES=y
-BR2_PACKAGE_NCURSES_WCHAR=y
-BR2_PACKAGE_MINIVIDEO_TOOLS=y
+# Interface de pastas, agentes, IA, atualizações, auditoria e Safety Guard: tudo em Rust.
+# Sem Python no ISO (o código Python fica no repositório só como referência e nos testes).
 BR2_PACKAGE_MINIVIDEO_GUARD=y
 BR2_PACKAGE_MINIVIDEO_UI=y
 BR2_PACKAGE_MINIVIDEO_SISTEMA=y

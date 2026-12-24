@@ -43,3 +43,7 @@ codegen-units = 1
 [[bin]]
 name = "minivideo-prompts"
 path = "src/bin/prompts.rs"
+
+[[bin]]
+name = "minivideo-atualizar"
+path = "src/bin/atualizar.rs"

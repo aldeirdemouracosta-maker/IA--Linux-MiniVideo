@@ -4,8 +4,9 @@ set -eu
 TARGET_DIR="$1"
 
 # O ISO é dedicado a vídeo: nenhum serviço da base IA Linux Minimal (ai-core,
-# ia-shell) deve estar presente — o defconfig não seleciona esses pacotes.
-for f in usr/bin/ai-core usr/bin/ia-shell; do
+# ia-shell) deve estar presente — o defconfig não seleciona esses pacotes. Nem Python:
+# desde a fase 4 tudo o que o MiniVideo roda é Rust (ou C/C++ das ferramentas).
+for f in usr/bin/ai-core usr/bin/ia-shell usr/bin/python3 usr/bin/minivideo-ui-py; do
     if [ -e "${TARGET_DIR}/${f}" ]; then
         echo "post-build: ${f} não deveria estar no ISO de vídeo" >&2
         exit 1

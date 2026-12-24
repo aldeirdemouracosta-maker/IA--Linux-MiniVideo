@@ -316,3 +316,40 @@ def test_tui_m_baixa_modelo_com_sha256(tmp_path):
     finally:
         t.close()
         httpd.shutdown()
+
+
+@pytest.mark.skipif(os.environ.get("MINIVIDEO_UI_BIN") == "python", reason="instalação pela janela: só a janela em Rust")
+def test_tui_atualizacoes_instala_e_reverte_de_verdade(ws_with_video, tmp_path):
+    """V consulta um servidor local, Enter+s instala (sha256 conferido), R volta para o ISO, H mostra."""
+    from test_atualizacoes import SCRIPT_V2, Servidor, item_binario
+    srv = Servidor()
+    try:
+        srv.github("o/ferr", "2.0.0", {"ferr-linux": SCRIPT_V2})
+        fontes = tmp_path / "fontes.json"
+        fontes.write_text(json.dumps({"itens": [item_binario(srv)]}))
+        t = Tui(ws_with_video.root, cols=120, rows=32, env={"MINIVIDEO_FONTES": str(fontes), "MINIVIDEO_HTTP_LOCAL": "1"})
+        try:
+            t.send("U", 0.8)
+            assert t.wait_for("sem índice: aperte V")
+            t.send("V", 1.5)
+            assert t.wait_for("1 novidade(s)")
+            assert "[novo] ferr" in t.text() and "1.0.0 -> 2.0.0" in t.text()
+            t.send(ENTER, 0.6)
+            assert t.wait_for("Instalar ferr 2.0.0? (s/N)")
+            t.send("s", 0.2)
+            t.send(ENTER, 1.5)
+            assert t.wait_for("ferr 2.0.0 ativo. R volta para a versão anterior.")
+            atual = os.path.join(ws_with_video.root, "Ferramentas", "ferr", "atual")
+            assert os.readlink(atual) == "2.0.0"
+            t.send("R", 0.8)
+            assert t.wait_for("ferr: agora usando ISO")
+            assert not os.path.lexists(atual)
+            t.send("H", 0.8)
+            assert t.wait_for("acao=reverter")
+            assert "acao=instalar" in t.text() and "sha256_publicado=True" in t.text()
+            t.send(ESC, 0.6)
+            t.send(ESC, 0.8)
+        finally:
+            t.close()
+    finally:
+        srv.httpd.shutdown()

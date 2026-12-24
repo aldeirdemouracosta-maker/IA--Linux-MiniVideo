@@ -10,7 +10,7 @@ use std::io::Read;
 
 pub const USER_AGENT: &str = "minivideo-atualizar/1";
 
-fn local_permitido(url: &str) -> bool {
+pub fn local_permitido(url: &str) -> bool {
     std::env::var("MINIVIDEO_HTTP_LOCAL").map_or(false, |v| v == "1")
         && ["http://127.0.0.1:", "http://127.0.0.1/", "http://localhost:", "http://localhost/"].iter().any(|p| url.starts_with(p))
 }
@@ -23,14 +23,14 @@ pub fn conferir_url(url: &str) -> Result<(), String> {
     }
 }
 
-fn base(url: &str, limite_s: f64) -> Vec<String> {
+pub fn base(url: &str, limite_s: f64) -> Vec<String> {
     let protos = if local_permitido(url) { "=http,https" } else { "=https" };
     vec!["curl".into(), "-sS".into(), "-L".into(), "--fail".into(), "--proto".into(), protos.into(),
          "--proto-redir".into(), protos.into(), "-A".into(), USER_AGENT.into(), "--max-time".into(),
          format!("{}", limite_s.max(1.0) as u64)]
 }
 
-fn erro_do_curl(texto: &str, codigo: Option<i32>) -> String {
+pub fn erro_do_curl(texto: &str, codigo: Option<i32>) -> String {
     let t = texto.trim();
     match codigo {
         None => "curl ausente: não há como acessar a rede".into(),

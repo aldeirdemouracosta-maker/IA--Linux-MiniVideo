@@ -6,8 +6,8 @@ Janela de pastas do IA-Linux MiniVideo. Só usa a biblioteca padrão do Rust, se
 - **Nativo em Rust:** pastas e arquivos, Tab, setas, PgUp/PgDn, Enter, Esc, F1/? (ajuda), P (prévia no mpv), I (ffprobe), G (sensores pelo `minivideo-guard`), D (diagnóstico pelo `minivideo-audit`; R gera o relatório com `minivideo-diagnostico`), A (agentes pelo `minivideo-agentes`), T (terminal de prompt: `minivideo-agentes especialistas planejar`; E executa em segundo plano o mesmo `plano.json` que foi mostrado, gravando o andamento em `Jobs/.ui-job.json`), M (modelos pelo `minivideo-modelos`; B baixa com sha256 conferido), N (nova pasta), R, S (shell) e Q.
   - A barra de cima mostra a GPU e a CPU a cada 2 s (`minivideo-guard sample --json` e `avaliar`).
 - **C (assistente de prompts):** cada fala roda `minivideo-prompts turno` com o estado num JSON em `Jobs/`; `/llm` sobe o `llama-server` só em 127.0.0.1 (encerrado ao sair da janela) e o terminal T passa a usar o mesmo Qwen; `/enviar` abre o T com o prompt.
-- **Ainda em Python:** U (atualizações).
-  - A janela abre `python3 -m minivideo_ui.telas <tela>` com a pasta e o arquivo selecionados e lê a mensagem final de um JSON.
+- **U (atualizações):** lê `Ferramentas/_atualizacoes/indice.json` e chama `minivideo-atualizar` (V consulta, Enter instala com confirmação, R reverte, H histórico). Depois de instalar ou reverter, o PATH da janela é refeito.
+- Nenhuma tela depende de Python.
 
 ```
 cargo test && cargo build --release

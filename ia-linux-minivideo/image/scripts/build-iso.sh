@@ -15,7 +15,7 @@ set -eu
 
 IMG="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "${IMG}/../.." && pwd)"
-# Fora da árvore de código: o pacote minivideo-tools copia ia-linux-minivideo/.
+# Fora da árvore de código: os pacotes Rust (guard-rs, ui-rs, sistema-rs) copiam suas pastas.
 WORK="${MINIVIDEO_WORK:-${HOME}/minivideo-build}"
 BR_VERSION="${BUILDROOT_VERSION:-2026.08}"
 BR_URL="${BUILDROOT_GIT:-https://github.com/buildroot/buildroot}"

@@ -1,6 +1,6 @@
 //! A janela: pastas à esquerda, arquivos à direita, barra de estado e de teclas. Visual
 //! inspirado no Windows 98 (área teal, janelas cinza-claro, título azul) com foco sempre
-//! visível. As telas de IA e de atualização ainda rodam em Python (minivideo_ui.telas).
+//! visível. Todas as telas são nativas: nenhuma depende de Python.
 
 use crate::json::{self, Valor};
 use crate::pasta::{tamanho_humano, Item, Navegador, Painel, Workspace, PASTAS};
@@ -514,28 +514,169 @@ impl App {
         rc
     }
 
-    /// Telas que ainda rodam em Python (fase 1 da migração): T, C, U, M, A e D.
-    fn tela_python(&mut self, tela: &str) {
-        let estado = format!("{}/.ui-tela-{}.json", self.ws.pasta("Jobs"), std::process::id());
-        let _ = fs::remove_file(&estado);
-        let py = std::env::var("MINIVIDEO_PYTHON").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "python3".into());
-        let mut cmd: Vec<String> = vec![py, "-m".into(), "minivideo_ui.telas".into(), tela.into(),
-                                        "--workspace".into(), self.ws.raiz.clone(), "--pasta".into(),
-                                        self.b.atual.clone(), "--estado".into(), estado.clone()];
-        if let Some(e) = self.b.selecionado() {
-            cmd.push("--arquivo".into());
-            cmd.push(e.nome.clone());
+    /// Roda `minivideo-atualizar --workspace WS ARGS`: (código, stdout, stderr).
+    fn cmd_atualizar(&self, args: &[&str]) -> (i32, String, String) {
+        match Command::new("minivideo-atualizar").arg("--workspace").arg(&self.ws.raiz).args(args).stdin(Stdio::null()).output() {
+            Ok(o) => (o.status.code().unwrap_or(1), String::from_utf8_lossy(&o.stdout).into_owned(),
+                      String::from_utf8_lossy(&o.stderr).into_owned()),
+            Err(e) => (127, String::new(), format!("recusado: minivideo-atualizar: {}", e)),
         }
-        let rc = self.externo(&cmd, None);
-        let msg = fs::read_to_string(&estado).ok().and_then(|t| json::ler(&t).ok())
-            .and_then(|v| v.get("msg").and_then(Valor::texto).map(String::from));
-        let _ = fs::remove_file(&estado);
-        self.msg = match msg {
-            Some(m) => m,
-            None if rc != 0 => format!("A tela {} falhou (python saiu com {}).", tela, rc),
-            None => String::new(),
-        };
-        self.b.atualizar();
+    }
+
+    /// U: índice de atualizações (só leitura); Enter instala com confirmação, R reverte.
+    fn atualizacoes(&mut self) {
+        self.titulo(Some("Atualizações"));
+        let (mut sel, mut aviso) = (0usize, String::new());
+        let arq_indice = format!("{}/Ferramentas/_atualizacoes/indice.json", self.ws.raiz.trim_end_matches('/'));
+        let txt = |v: &Valor, k: &str| v.get(k).and_then(Valor::texto).unwrap_or("").to_string();
+        loop {
+            let doc = fs::read_to_string(&arq_indice).ok().and_then(|t| json::ler(&t).ok());
+            let itens: Vec<Valor> = match doc.as_ref().and_then(|d| d.get("itens")) {
+                Some(Valor::Lista(l)) => l.clone(),
+                _ => vec![],
+            };
+            let linhas: Vec<String> = if doc.is_some() {
+                self.cmd_atualizar(&["listar"]).1.lines().skip(1).map(String::from).collect()
+            } else {
+                vec!["Nada foi consultado ainda. V consulta os repositórios acompanhados (GitHub, GitLab,".into(),
+                     "Codeberg/Forgejo, Hugging Face) e mostra o que há de novo. Nada é instalado sem você confirmar.".into()]
+            };
+            let (h, w) = (self.t.altura, self.t.largura);
+            let (top, bottom) = (1usize, h.saturating_sub(3));
+            self.por(0, 0, "", Cor::Mesa, Some(w));
+            let cab = match &doc {
+                Some(d) => format!(" Atualizações — índice de {}", txt(d, "consultado_em")),
+                None => " Atualizações — sem índice: aperte V para consultar".into(),
+            };
+            self.por(top, 0, &cab, Cor::Titulo, Some(w));
+            sel = sel.min(itens.len().saturating_sub(1));
+            let area = bottom.saturating_sub(top + 7);
+            let ini = (sel + 1).saturating_sub(area);
+            for i in 0..area {
+                let j = ini + i;
+                let l = linhas.get(j).cloned().unwrap_or_default();
+                let c = if !itens.is_empty() && j == sel { Cor::Sel } else { Cor::Janela };
+                self.por(top + 1 + i, 0, &format!(" {}", l), c, Some(w));
+            }
+            let mut det: Vec<String> = Vec::new();
+            if let Some(it) = itens.get(sel) {
+                det.push(format!("{} · {}:{} · {}", txt(it, "id"), txt(it, "forja"), txt(it, "repo"), txt(it, "tipo")));
+                let ou = |x: String| if x.is_empty() { "-".to_string() } else { x };
+                det.push(format!("página: {}   publicado: {}", ou(txt(it, "pagina")), ou(txt(it, "data"))));
+                if let Some(a) = it.get("arquivo").filter(|a| matches!(a, Valor::Obj(_))) {
+                    let sha = txt(a, "sha256");
+                    det.push(format!("arquivo: {} · sha256: {}", txt(a, "nome"), if sha.is_empty() { "não publicado".into() } else { sha }));
+                }
+                let nota: String = txt(it, "notas").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(w * 2).collect();
+                det.push(format!("notas: {}", ou(nota)));
+            }
+            for i in 0..6 {
+                let l = det.get(i).cloned().unwrap_or_default();
+                self.por(bottom.saturating_sub(6) + i, 0, &format!(" {}", l), Cor::Fraco, Some(w));
+            }
+            let dica = if aviso.is_empty() { "V consultar · Enter instalar · R reverter · H histórico · Esc sai".to_string() } else { aviso.clone() };
+            self.por(bottom, 0, &format!(" {}", dica), Cor::Barra, Some(w));
+            for y in bottom + 1..h {
+                self.por(y, 0, "", Cor::Mesa, Some(w));
+            }
+            self.t.mostrar();
+            let Some(k) = self.t.tecla(-1) else { continue };
+            aviso.clear();
+            match k {
+                Tecla::Esc | Tecla::Car('q') => return,
+                Tecla::Baixo | Tecla::Car('j') => sel += 1,
+                Tecla::Cima | Tecla::Car('k') => sel = sel.saturating_sub(1),
+                Tecla::Car('v' | 'V') => {
+                    self.por(bottom, 0, " Consultando os repositórios…", Cor::Barra, Some(w));
+                    self.t.mostrar();
+                    let (rc, _, err) = self.cmd_atualizar(&["verificar"]);
+                    let d = fs::read_to_string(&arq_indice).ok().and_then(|t| json::ler(&t).ok());
+                    aviso = match d.as_ref().and_then(|d| d.get("itens")) {
+                        Some(Valor::Lista(l)) if rc == 0 => {
+                            let novos = l.iter().filter(|i| i.get("novo") == Some(&Valor::Bool(true))).count();
+                            let erros = l.iter().filter(|i| !txt(i, "erro").is_empty() && txt(i, "disponivel").is_empty()).count();
+                            format!("{} novidade(s){}", novos, if erros > 0 { format!(", {} fonte(s) com erro (rede?)", erros) } else { String::new() })
+                        }
+                        _ => format!("Falha ao consultar: {}", err.trim()),
+                    };
+                }
+                Tecla::Car('h' | 'H') => {
+                    let hist = self.cmd_atualizar(&["historico", "--json"]).1;
+                    let linhas: Vec<String> = hist.lines().filter_map(|l| json::ler(l).ok()).map(|e| match e {
+                        Valor::Obj(pares) => pares.iter().map(|(k, v)| format!("{}={}", k, valor_curto(v))).collect::<Vec<_>>().join(" · "),
+                        _ => String::new(),
+                    }).collect();
+                    let texto = if linhas.is_empty() { "(vazio)".to_string() } else { linhas.join("\n") };
+                    self.ver_texto("Histórico de atualizações", &texto, None, "");
+                    self.titulo(Some("Atualizações"));
+                }
+                Tecla::Car('r' | 'R') if !itens.is_empty() => {
+                    let id = txt(&itens[sel], "id");
+                    let (rc, out, err) = self.cmd_atualizar(&["reverter", &id]);
+                    aviso = if rc == 0 { out.trim().to_string() } else { err.trim().trim_start_matches("recusado: ").to_string() };
+                    if rc == 0 {
+                        self.ws.ativar_path();
+                        self.b.atualizar();
+                    }
+                }
+                Tecla::Enter if !itens.is_empty() => {
+                    let it = itens[sel].clone();
+                    let id = txt(&it, "id");
+                    if it.get("novo") != Some(&Valor::Bool(true)) {
+                        aviso = format!("{}: nada novo para instalar.", id);
+                        continue;
+                    }
+                    let arquivo = it.get("arquivo").filter(|a| matches!(a, Valor::Obj(_))).cloned();
+                    let disp = txt(&it, "disponivel");
+                    let (sem_hash, pergunta) = if txt(&it, "tipo") == "sistema" {
+                        let chave = std::env::var("MINIVIDEO_CHAVE_PUBLICA").ok().filter(|x| !x.is_empty())
+                            .unwrap_or_else(|| "/usr/share/minivideo/chave-publica.pem".into());
+                        let tem_sig = matches!(it.get("assinatura"), Some(Valor::Obj(_))) && std::path::Path::new(&chave).is_file();
+                        let tam = arquivo.as_ref().and_then(|a| a.get("tamanho")).and_then(Valor::num).unwrap_or(0.0) / 1048576.0;
+                        if tem_sig {
+                            (false, format!("Baixar o ISO {} ({:.0} MiB) para Saidas/? (s/N)", disp, tam))
+                        } else {
+                            (true, format!("ISO {} SEM assinatura verificável (só sha256). Baixar mesmo assim? (s/N)", disp))
+                        }
+                    } else {
+                        let sem = arquivo.as_ref().map_or(false, |a| txt(a, "sha256").is_empty());
+                        if sem {
+                            (true, format!("{}: a plataforma NÃO publicou sha256. Instalar mesmo assim? (s/N)", id))
+                        } else {
+                            (false, format!("Instalar {} {}? (s/N)", id, disp))
+                        }
+                    };
+                    let resp = self.perguntar(&pergunta);
+                    self.titulo(Some("Atualizações"));
+                    if !matches!(resp.as_deref().map(str::to_lowercase).as_deref(), Some("s" | "sim")) {
+                        aviso = "Cancelado.".into();
+                        continue;
+                    }
+                    self.por(bottom, 0, " Baixando, conferindo e testando…", Cor::Barra, Some(w));
+                    self.t.mostrar();
+                    let mut args = vec!["aplicar", id.as_str()];
+                    if sem_hash {
+                        args.push("--aceitar-sem-hash");
+                    }
+                    let (rc, out, err) = self.cmd_atualizar(&args);
+                    if rc != 0 {
+                        let e = err.trim();
+                        aviso = format!("Recusado: {}", e.strip_prefix("recusado: ").unwrap_or(e));
+                    } else if txt(&it, "tipo") == "sistema" {
+                        let v = out.lines().next().unwrap_or("").trim_start_matches("ISO conferido em ").to_string();
+                        let rel = v.strip_prefix(&format!("{}/", self.ws.raiz.trim_end_matches('/'))).unwrap_or(&v).to_string();
+                        self.b.atualizar();
+                        aviso = format!("ISO conferido: {}. Grave num pendrive com dd (tecla S; confira o disco com lsblk).", rel);
+                    } else {
+                        self.ws.ativar_path();
+                        self.b.atualizar();
+                        let v = out.split_whitespace().nth(1).unwrap_or("").to_string();
+                        aviso = format!("{} {} ativo. R volta para a versão anterior.", id, v);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     // ---------- ações ----------
@@ -1079,7 +1220,7 @@ impl App {
                     't' => self.terminal(None),
                     'a' => self.agentes(),
                     'c' => self.assistente(),
-                    'u' => self.tela_python("atualizacoes"),
+                    'u' => self.atualizacoes(),
                     'm' => self.modelos(),
                     'g' => self.gpu(),
                     'd' => self.diagnostico(),
@@ -1183,5 +1324,15 @@ mod testes {
     #[test]
     fn existe_caminho_para_a_pasta() {
         assert!(Path::new("/").exists());
+    }
+}
+
+/// Valor do histórico como o Python mostra (str() de cada campo).
+fn valor_curto(v: &Valor) -> String {
+    match v {
+        Valor::Nulo => "None".into(),
+        Valor::Bool(b) => if *b { "True".into() } else { "False".into() },
+        Valor::Texto(t) => t.clone(),
+        outro => outro.escrever(),
     }
 }

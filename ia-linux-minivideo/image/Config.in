@@ -1,5 +1,4 @@
 menu "IA-Linux MiniVideo"
-source "$BR2_EXTERNAL_IA_MINIVIDEO_PATH/package/minivideo-tools/Config.in"
 source "$BR2_EXTERNAL_IA_MINIVIDEO_PATH/package/minivideo-guard/Config.in"
 source "$BR2_EXTERNAL_IA_MINIVIDEO_PATH/package/minivideo-ui/Config.in"
 source "$BR2_EXTERNAL_IA_MINIVIDEO_PATH/package/minivideo-sistema/Config.in"

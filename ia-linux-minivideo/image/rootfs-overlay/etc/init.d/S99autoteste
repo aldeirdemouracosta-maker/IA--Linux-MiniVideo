@@ -64,8 +64,7 @@ printf 'um barco navegando no mar\n/pronto\n' | minivideo-prompts conversar --mo
     --salvar "$W/ws/Projetos/teste" > /dev/console 2>&1 || fail "minivideo-prompts conversar"
 ls "$W"/ws/Projetos/teste/prompts/*-wan2.2-ti2v-5b.json > /dev/null 2>&1 || fail "prompt não foi salvo"
 minivideo-atualizar --workspace "$W/ws" caminhos > /dev/console 2>&1 || fail "minivideo-atualizar caminhos"
-python3 -c "from minivideo_atualizacoes import indice; assert len(indice.carregar_fontes()) >= 5" \
-    || fail "fontes de atualização não carregam"
+[ "$(minivideo-atualizar --workspace "$W/ws" fontes | wc -l)" -ge 5 ] || fail "fontes de atualização não carregam"
 # Relatório de hardware (na VM não há GPU: os testes de GPU saem AUSENTE/FALHOU, sem derrubar o comando)
 minivideo-diagnostico --relatorio --workspace "$W/ws" > /dev/console 2>&1 || fail "minivideo-diagnostico"
 ls "$W"/ws/Logs/diagnostico-*.txt > /dev/null 2>&1 || fail "relatório de diagnóstico não foi gravado"
@@ -112,7 +111,8 @@ if [ -n "$DISCO" ]; then
     say "disco $DISCO preparado como MV_DADOS"
 fi
 
-python3 -c "import curses, minivideo_ui.telas" || fail "telas Python da interface (curses) não importam"
+# Fase 4: nada de Python no ISO (interface, IA e atualizações são binários Rust)
+if command -v python3 > /dev/null 2>&1 || ls /usr/lib/python3* > /dev/null 2>&1; then fail "python3 não deveria estar no ISO"; fi
 minivideo-ui --help > /dev/null 2>&1 || fail "minivideo-ui (Rust) não executa"
 whisper-cli --help > /dev/null 2>&1 || fail "whisper-cli não executa"
 llama-server --version > /dev/console 2>&1 || fail "llama-server não executa"
