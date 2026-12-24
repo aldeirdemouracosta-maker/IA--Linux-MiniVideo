@@ -323,8 +323,8 @@ fn civil(z: i64) -> (i64, u32, u32) {
 
 /// `round(x, casas)` com o resultado impresso como o `repr` do Python (16.0, 15.6, 0.25).
 pub fn arred(x: f64, casas: i32) -> f64 {
-    let f = 10f64.powi(casas);
-    (x * f).round() / f
+    // pela formatação decimal exata, como o round() do Python (e não (x*10^n).round())
+    format!("{:.*}", casas.max(0) as usize, x).parse().unwrap_or(x)
 }
 
 pub fn py_float(x: f64) -> String {

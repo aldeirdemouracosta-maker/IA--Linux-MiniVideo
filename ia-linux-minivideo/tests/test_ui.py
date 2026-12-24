@@ -242,3 +242,50 @@ def test_tui_previa_com_falha_avisa_e_guarda_o_motivo(ws_with_video, tmp_path):
         assert "nenhuma saída de vídeo funcionou" in log
     finally:
         t.close()
+
+
+@pytest.mark.skipif(not os.environ.get("MINIVIDEO_UI_BIN") or not shutil.which("curl"),
+                    reason="só a janela em Rust (usa minivideo-modelos e curl)")
+def test_tui_m_baixa_modelo_com_sha256(tmp_path):
+    """M → B → modelo → s: baixa do 'Hugging Face' (servidor local) e confere o sha256."""
+    import hashlib
+    import http.server
+    import threading
+
+    q4 = b"GGUF" + b"4" * 300
+    rotas = {"/api/models/Qwen/Qwen3-0.6B-GGUF/tree/main": json.dumps([
+        {"type": "file", "path": "Qwen3-0.6B-Q4_K_M.gguf", "size": 1,
+         "lfs": {"oid": hashlib.sha256(q4).hexdigest(), "size": len(q4)}}]).encode(),
+        "/Qwen/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf": q4}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            corpo = rotas.get(self.path)
+            self.send_response(200 if corpo is not None else 404)
+            self.send_header("Content-Length", str(len(corpo or b"")))
+            self.end_headers()
+            self.wfile.write(corpo or b"")
+
+        def log_message(self, *a):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)  # só abre a porta; a thread vem depois do fork
+    ws = Workspace(str(tmp_path / "ws"))
+    t = Tui(ws.root, cols=120, rows=32, env={"MINIVIDEO_HTTP_LOCAL": "1",
+                                             "MINIVIDEO_HF_HOST": f"http://127.0.0.1:{httpd.server_address[1]}"})
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        assert t.wait_for("Q Sair")
+        t.send("m")
+        assert t.wait_for("B baixar")
+        t.send("b")
+        assert t.wait_for("Baixar qual modelo?")
+        t.send("qwen3-0.6b\r")
+        assert t.wait_for("(s/N)")
+        assert "Qwen3-0.6B-Q4_K_M.gguf" in t.text()
+        t.send("s\r")
+        assert t.wait_for("Pronto: Modelos/llm/Qwen3-0.6B-Q4_K_M.gguf")
+        assert open(os.path.join(ws.root, "Modelos", "llm", "Qwen3-0.6B-Q4_K_M.gguf"), "rb").read() == q4
+    finally:
+        t.close()
+        httpd.shutdown()

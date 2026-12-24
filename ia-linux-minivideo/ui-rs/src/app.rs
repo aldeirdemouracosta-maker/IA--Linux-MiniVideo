@@ -600,6 +600,63 @@ impl App {
         self.ver_texto("GPU — somente leitura", &out.join("\n"), None, "");
     }
 
+    /// Roda `minivideo-modelos --workspace R <args>`: (sucesso, stdout, stderr).
+    fn cmd_modelos(&self, args: &[&str]) -> (bool, String, String) {
+        match Command::new("minivideo-modelos").arg("--workspace").arg(&self.ws.raiz).args(args)
+            .stdin(Stdio::null()).output() {
+            Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(),
+                      String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => (false, String::new(), format!("minivideo-modelos não executa: {}", e)),
+        }
+    }
+
+    /// M: recomendados, o que há em Modelos/ e o catálogo; B baixa um modelo (com sha256 conferido).
+    fn modelos(&mut self) {
+        let (ok, texto, erro) = self.cmd_modelos(&["painel"]);
+        let texto = if ok { texto } else { erro };
+        let k = self.ver_texto("Modelos", texto.trim_end(), Some("B baixar · Esc/Enter fecha · Setas rolam"), "b");
+        if k != Tecla::Car('b') {
+            return;
+        }
+        let ids: Vec<String> = texto.lines().filter_map(|l| l.strip_prefix(" *"))
+            .filter_map(|r| r.split_whitespace().next()).map(String::from).collect();
+        let Some(id) = self.perguntar(&format!("Baixar qual modelo? ({})", ids.join(", "))).filter(|x| !x.is_empty()) else {
+            return;
+        };
+        self.msg = format!("Consultando o Hugging Face{}", self.ell());
+        self.desenhar();
+        let (ok, saida, erro) = self.cmd_modelos(&["baixar", &id]);
+        if !ok {
+            self.msg = format!("Recusado: {}", erro.trim_start_matches("recusado: "));
+            return;
+        }
+        // "<nome> (<tamanho>) · sha256 <hash ou NÃO publicado>"
+        let linha = saida.lines().next().unwrap_or("").to_string();
+        let (rotulo, sha) = linha.split_once(" · sha256 ").unwrap_or((linha.as_str(), ""));
+        let sem_hash = sha.starts_with("NÃO");
+        let aviso = if sem_hash { " SEM sha256 publicado!" } else { "" };
+        let resp = self.perguntar(&format!("Baixar {}{}? (s/N)", rotulo, aviso)).unwrap_or_default().to_lowercase();
+        if resp != "s" && resp != "sim" {
+            self.msg = "Cancelado.".into();
+            return;
+        }
+        self.msg = format!("Baixando {} e conferindo o sha256{}", rotulo, self.ell());
+        self.desenhar();
+        let mut args = vec!["baixar", id.as_str(), "--confirmar"];
+        if sem_hash {
+            args.push("--aceitar-sem-hash");
+        }
+        let (ok, saida, erro) = self.cmd_modelos(&args);
+        self.msg = if ok {
+            let caminho = saida.lines().find_map(|l| l.strip_prefix("Baixado e conferido: ")).unwrap_or("").to_string();
+            let rel = caminho.strip_prefix(&format!("{}/", self.ws.raiz.trim_end_matches('/'))).unwrap_or(&caminho).to_string();
+            format!("Pronto: {}", rel)
+        } else {
+            format!("Recusado: {}", erro.trim_start_matches("recusado: "))
+        };
+        self.b.atualizar();
+    }
+
     /// D: auditoria (minivideo-audit); R gera o relatório completo (minivideo-diagnostico).
     fn diagnostico(&mut self) {
         self.msg = format!("Coletando diagnóstico{}", self.ell());
@@ -687,7 +744,7 @@ impl App {
                     'a' => self.tela_python("agentes"),
                     'c' => self.tela_python("assistente"),
                     'u' => self.tela_python("atualizacoes"),
-                    'm' => self.tela_python("modelos"),
+                    'm' => self.modelos(),
                     'g' => self.gpu(),
                     'd' => self.diagnostico(),
                     'n' => self.nova_pasta(),

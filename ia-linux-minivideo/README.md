@@ -21,9 +21,9 @@ aceito quando estiver instalado.
 
 | Comando | O que faz |
 |---|---|
-| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt; em Rust (`ui-rs/`), as telas T, C, U, M e A ainda em Python |
+| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt; em Rust (`ui-rs/`), as telas T, C, U e A ainda em Python |
 | `minivideo-agentes` | dispositivos, agentes, `plano`, `executar`, `motores` (matriz CUDA/Vulkan/CPU), `schemas` e `especialistas planejar/editar/reproduzir` |
-| `minivideo-modelos` | catálogo, inventário (formato pelo cabeçalho), organizar, verificar (sha256 com cache), recomendar por hardware, instruções manuais e calibração com `llama-bench`; **nenhum download automático** |
+| `minivideo-modelos` | catálogo, inventário (formato pelo cabeçalho), organizar, verificar (sha256 com cache), recomendar por hardware, instruções manuais e calibração com `llama-bench`; **nenhum download automático**; em Rust (`sistema-rs/`) |
 | `minivideo-guard` | Hardware Safety Guard somente leitura (RX 580 via sysfs; NVIDIA via `nvidia-smi`), em Rust (`guard-rs/`) |
 | `minivideo-audit` | auditoria da máquina, sem root e sem rede |
 | `minivideo-diagnostico`, `minivideo-preparar-disco`, `minivideo-wifi` | relatório do hardware, partição de dados MV_DADOS e Wi-Fi; os quatro em Rust (`sistema-rs/`) |

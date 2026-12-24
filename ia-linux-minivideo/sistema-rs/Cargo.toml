@@ -22,6 +22,10 @@ name = "minivideo-preparar-disco"
 path = "src/bin/preparar_disco.rs"
 
 [[bin]]
+name = "minivideo-modelos"
+path = "src/bin/modelos.rs"
+
+[[bin]]
 name = "minivideo-wifi"
 path = "src/bin/wifi.rs"
 
