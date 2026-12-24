@@ -1,10 +1,11 @@
-//! `minivideo-agentes`: dispositivos, agentes, plano, execução e limpeza.
-//! Os comandos dos especialistas (`especialistas`, `motores`, `schemas`) ainda são da
-//! versão Python e são repassados a ela.
+//! `minivideo-agentes`: dispositivos, agentes, plano, execução, limpeza e os especialistas
+//! (Diretor, Editor, Fiscal de hardware e Continuísta).
 
 use crate::agentes::{self, Atribuicao, PASTAS_DE_FERRAMENTAS};
 use crate::comum;
 use crate::dispositivos::{self, Dispositivo};
+use crate::especialistas::{self as esp, Falha, PlanoEsp};
+use crate::esquema;
 use crate::executor::Executor;
 use crate::json::Valor;
 
@@ -23,15 +24,6 @@ fn contexto(raiz: &str) -> (Vec<Dispositivo>, Vec<Atribuicao>) {
     (ds, ats)
 }
 
-/// Repassa à versão Python (comandos dos especialistas, fase 3c).
-fn python(args: &[String]) -> i32 {
-    use std::os::unix::process::CommandExt;
-    let py = std::env::var("MINIVIDEO_PYTHON").ok().filter(|x| !x.is_empty()).unwrap_or_else(|| "python3".into());
-    let e = std::process::Command::new(&py).args(["-m", "minivideo_agents"]).args(args).exec();
-    eprintln!("minivideo-agentes: não foi possível executar {}: {}", py, e);
-    127
-}
-
 /// `{:g}` do Python para os dias.
 fn g(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 1e16 { format!("{}", x as i64) } else { comum::py_float(x) }
@@ -42,12 +34,11 @@ pub fn main(args: Vec<String>) -> i32 {
     let mut pos: Vec<String> = Vec::new();
     let (mut json_, mut confirmar, mut sem_guard) = (false, false, false);
     let (mut saida, mut job_id, mut dias) = (None::<String>, None::<String>, 7.0f64);
+    let (mut orq, mut entrada, mut exportar) = ("auto".to_string(), None::<String>, None::<String>);
+    let (mut parcial, mut estado_ui) = (false, false);
     let mut i = 0;
     while i < args.len() {
         let a = args[i].clone();
-        if pos.first().map_or(false, |c| ["motores", "schemas", "especialistas"].contains(&c.as_str())) {
-            return python(&args);
-        }
         let valor = |i: &mut usize| -> Option<String> {
             *i += 1;
             args.get(*i).cloned()
@@ -60,7 +51,11 @@ pub fn main(args: Vec<String>) -> i32 {
                           plano PEDIDO            explica o plano de um pedido (não executa)\n  \
                           executar ENTRADA PEDIDO -o SAIDA [--job-id ID] [--confirmar]\n  \
                           limpar [--dias D] [--confirmar]  apaga intermediários de jobs antigos\n  \
-                          motores, schemas, especialistas  (Diretor, Editor, Fiscal e Continuísta)", USO);
+                          motores                 matriz de motores: CUDA, Vulkan ou CPU\n  \
+                          schemas [--exportar PASTA]  schemas JSON dos papéis\n  \
+                          especialistas planejar PEDIDO [--entrada V] [--json] [--orquestrador auto|qwen|regras]\n  \
+                          especialistas editar ENTRADA PEDIDO -o SAIDA [--confirmar] [--permitir-parcial]\n  \
+                          especialistas reproduzir JOB.json [-o SAIDA] [--confirmar]", USO);
                 return 0;
             }
             "--workspace" => match valor(&mut i) {
@@ -78,6 +73,21 @@ pub fn main(args: Vec<String>) -> i32 {
                 Some(v) => job_id = Some(v),
                 None => return erro("argument --job-id: expected one argument"),
             },
+            "--permitir-parcial" => parcial = true,
+            "--estado-ui" => estado_ui = true,
+            "--orquestrador" => match valor(&mut i) {
+                Some(v) if ["auto", "qwen", "regras"].contains(&v.as_str()) => orq = v,
+                Some(v) => return erro(&format!("argument --orquestrador: invalid choice: '{}' (choose from 'auto', 'qwen', 'regras')", v)),
+                None => return erro("argument --orquestrador: expected one argument"),
+            },
+            "--entrada" => match valor(&mut i) {
+                Some(v) => entrada = Some(v),
+                None => return erro("argument --entrada: expected one argument"),
+            },
+            "--exportar" => match valor(&mut i) {
+                Some(v) => exportar = Some(v),
+                None => return erro("argument --exportar: expected one argument"),
+            },
             "--dias" => match valor(&mut i).and_then(|v| v.parse().ok()) {
                 Some(v) => dias = v,
                 None => return erro("argument --dias: invalid float value"),
@@ -89,8 +99,9 @@ pub fn main(args: Vec<String>) -> i32 {
         i += 1;
     }
     let Some(cmd) = pos.first().cloned() else { return erro("the following arguments are required: cmd") };
-    if ["motores", "schemas", "especialistas"].contains(&cmd.as_str()) {
-        return python(&args);
+    if cmd == "motores" {
+        println!("{}", esp::matriz_texto());
+        return 0;
     }
     let raiz = match comum::preparar_area(ws.as_deref()) {
         Ok(r) => r,
@@ -193,6 +204,194 @@ pub fn main(args: Vec<String>) -> i32 {
             println!("Liberados {:.1} MiB.", agentes::executar_limpeza(&jobs, &itens) as f64 / 1048576.0);
             0
         }
+        "schemas" => {
+            let pasta = exportar.unwrap_or_else(|| format!("{}/Jobs/schemas", raiz));
+            if let Err(e) = std::fs::create_dir_all(&pasta) {
+                eprintln!("minivideo-agentes: {}: {}", pasta, e);
+                return 1;
+            }
+            for nome in esquema::NOMES {
+                let p = format!("{}/{}.schema.json", pasta, nome);
+                if let Err(e) = std::fs::write(&p, esquema::texto(nome).unwrap_or("")) {
+                    eprintln!("minivideo-agentes: {}: {}", p, e);
+                    return 1;
+                }
+                println!("{}", p);
+            }
+            0
+        }
+        "especialistas" => especialistas(&raiz, &pos[1..], Opcoes { orq, entrada, json_, saida, confirmar, parcial, estado_ui }),
         outro => erro(&format!("argument cmd: invalid choice: '{}'", outro)),
+    }
+}
+
+struct Opcoes {
+    orq: String,
+    entrada: Option<String>,
+    json_: bool,
+    saida: Option<String>,
+    confirmar: bool,
+    parcial: bool,
+    estado_ui: bool,
+}
+
+fn falha(e: Falha, prefixo: &str) -> i32 {
+    match e {
+        Falha::Recusado(m) => {
+            eprintln!("{}{}", prefixo, m);
+            2
+        }
+        Falha::Erro(m) => {
+            eprintln!("minivideo-agentes: {}", m);
+            1
+        }
+    }
+}
+
+fn mostrar(r: &esp::ResultadoEsp) -> i32 {
+    let (rc, out, err) = esp::mostrar_resultado(r);
+    print!("{}", out);
+    eprint!("{}", err);
+    rc
+}
+
+fn executar_mostrando(pl: &PlanoEsp, saida: &str, raiz: &str, parcial: bool, prefixo: &str) -> Result<esp::ResultadoEsp, i32> {
+    match esp::executar(pl, saida, raiz, parcial, true) {
+        Ok(r) => Ok(r),
+        Err(e) => Err(falha(e, prefixo)),
+    }
+}
+
+fn ler_registro(caminho: &str) -> Result<Valor, String> {
+    let t = std::fs::read_to_string(caminho).map_err(|e| format!("{}: {}", caminho, e))?;
+    crate::json::ler(&t)
+}
+
+/// Grava `Jobs/.ui-job.json` de forma atômica (a janela lê o andamento dali).
+fn gravar_estado(arq: &str, doc: Valor) {
+    let tmp = format!("{}.{}.tmp", arq, std::process::id());
+    if std::fs::write(&tmp, doc.escrever()).is_ok() {
+        let _ = std::fs::rename(&tmp, arq);
+    }
+}
+
+fn especialistas(raiz: &str, pos: &[String], o: Opcoes) -> i32 {
+    let Some(sub) = pos.first() else { return erro("the following arguments are required: esp_cmd") };
+    match sub.as_str() {
+        "planejar" => {
+            let Some(pedido) = pos.get(1) else { return erro("the following arguments are required: pedido") };
+            let pl = match esp::planejar(pedido, o.entrada.as_deref(), &o.orq, raiz, None, None) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("minivideo-agentes: não foi possível planejar: {}", e);
+                    return 1;
+                }
+            };
+            let reg = esp::registro(&pl, None, Valor::Obj(vec![("status".into(), Valor::Texto("simulado".into()))]), None);
+            let caminho = match esp::gravar_registro(raiz, &reg, "plano.json") {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("minivideo-agentes: {}", e);
+                    return 1;
+                }
+            };
+            if o.json_ {
+                println!("{}", reg.escrever_bonito());
+            } else {
+                println!("{}", esp::resumo(&pl, false));
+                println!("Plano completo (JSON validado): {}", caminho);
+            }
+            0
+        }
+        "editar" => {
+            let (Some(entrada), Some(pedido)) = (pos.get(1), pos.get(2)) else {
+                return erro("the following arguments are required: entrada, pedido");
+            };
+            let Some(saida) = o.saida else { return erro("the following arguments are required: -o/--saida") };
+            let pl = match esp::planejar(pedido, Some(entrada), &o.orq, raiz, None, None) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("minivideo-agentes: não foi possível planejar: {}", e);
+                    return 1;
+                }
+            };
+            println!("{}", esp::resumo(&pl, o.confirmar));
+            if !o.confirmar {
+                println!("\nUse --confirmar para executar.");
+                return 0;
+            }
+            match executar_mostrando(&pl, &saida, raiz, o.parcial, "\nRecusado: ") {
+                Ok(r) => mostrar(&r),
+                Err(rc) => rc,
+            }
+        }
+        "reproduzir" => {
+            let Some(arq) = pos.get(1) else { return erro("the following arguments are required: registro") };
+            let reg = match ler_registro(arq) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("Não é possível reproduzir: {}", e);
+                    return 2;
+                }
+            };
+            let pl = match esp::plano_de_registro(&reg, raiz, true) {
+                Ok(p) => p,
+                Err(Falha::Recusado(m) | Falha::Erro(m)) => {
+                    eprintln!("Não é possível reproduzir: {}", m);
+                    return 2;
+                }
+            };
+            let saida = o.saida.unwrap_or_else(|| format!("{}/Saidas/{}.mp4", raiz, pl.job_id));
+            println!("{}", esp::resumo(&pl, o.confirmar));
+            if !o.confirmar {
+                println!("\nUse --confirmar para executar.");
+                return 0;
+            }
+            let r = match executar_mostrando(&pl, &saida, raiz, true, "Recusado: ") {
+                Ok(r) => r,
+                Err(rc) => return rc,
+            };
+            let rc = mostrar(&r);
+            let antigo = reg.get("resultado").and_then(|x| x.get("saida_sha256")).and_then(Valor::texto).unwrap_or("");
+            if rc == 0 && !antigo.is_empty() {
+                let igual = Some(antigo) == r.saida_sha256.as_deref();
+                println!("sha256 da saída {} ao job original{}", if igual { "IGUAL" } else { "diferente" },
+                         if igual { "" } else { " (codificadores podem variar entre máquinas/versões)" });
+            }
+            rc
+        }
+        // Usado pela janela (tecla T): executa o plano.json que o usuário viu, com o mesmo job.
+        "executar-plano" => {
+            let Some(arq) = pos.get(1) else { return erro("the following arguments are required: plano") };
+            let Some(saida) = o.saida else { return erro("the following arguments are required: -o/--saida") };
+            let estado = format!("{}/Jobs/{}", raiz, ".ui-job.json");
+            let pid = std::process::id() as f64;
+            let txt = |x: &str| Valor::Texto(x.to_string());
+            let reg = ler_registro(arq);
+            let job = reg.as_ref().ok().and_then(|r| r.get("job_id")).and_then(Valor::texto).unwrap_or("?").to_string();
+            if o.estado_ui {
+                gravar_estado(&estado, Valor::Obj(vec![("pid".into(), Valor::Num(pid)), ("executando".into(), Valor::Bool(true)),
+                    ("status".into(), txt(&format!("Executando job {}… (Logs/ e Jobs/ mostram cada etapa)", job)))]));
+            }
+            let res = reg.map_err(Falha::Erro).and_then(|r| esp::plano_de_registro(&r, raiz, false))
+                .and_then(|pl| esp::executar(&pl, &saida, raiz, o.parcial, true));
+            let (rc, msg) = match res {
+                Ok(r) if r.status == "concluido" => {
+                    let v = r.continuista.as_ref().and_then(|c| c.get("veredito")).and_then(Valor::texto).unwrap_or("?");
+                    (0, format!("Continuísta: {} · concluído: {}", v, saida))
+                }
+                Ok(r) => (1, format!("Falhou ({}): {}", job, r.erro.unwrap_or_default())),
+                Err(Falha::Recusado(m)) => (2, format!("Recusado: {}", m)),
+                Err(Falha::Erro(m)) => (1, format!("Falhou ({}): {}", job, m)),
+            };
+            if o.estado_ui {
+                gravar_estado(&estado, Valor::Obj(vec![("pid".into(), Valor::Num(pid)), ("executando".into(), Valor::Bool(false)),
+                    ("msg".into(), txt(&msg))]));
+            } else {
+                println!("{}", msg);
+            }
+            rc
+        }
+        outro => erro(&format!("argument esp_cmd: invalid choice: '{}'", outro)),
     }
 }

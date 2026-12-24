@@ -35,12 +35,14 @@ pub struct Limites {
     /// Quadros intermediários vão para /dev/shm quando a estimativa cabe nesta fração
     /// da memória disponível. 0 desliga (sempre em Jobs/).
     pub quadros_ram_fracao: f64,
+    /// Upscale no Vulkan por software (llvmpipe) fica limitado a esta altura.
+    pub altura_max_gpu_vulkan_sw: f64,
 }
 
 impl Default for Limites {
     fn default() -> Limites {
         Limites { tempo_max_etapa_s: 3.0 * 3600.0, tempo_max_job_s: 8.0 * 3600.0, memoria_max_mib: 12.0 * 1024.0,
-                  disco_reserva_mib: 2048.0, quadros_ram_fracao: 0.4 }
+                  disco_reserva_mib: 2048.0, quadros_ram_fracao: 0.4, altura_max_gpu_vulkan_sw: 480.0 }
     }
 }
 

@@ -13,6 +13,8 @@ pub mod comum;
 pub mod diagnostico;
 pub mod disco;
 pub mod dispositivos;
+pub mod especialistas;
+pub mod esquema;
 pub mod executor;
 #[allow(dead_code)]
 pub mod json;

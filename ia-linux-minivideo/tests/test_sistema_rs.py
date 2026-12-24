@@ -256,10 +256,6 @@ def test_agentes_listas_iguais(tmp_path):
     assert "[OK] Cortador — corta trechos por tempo" in painel and "dispositivo: cpu (cpu)" in painel
 
 
-def test_agentes_repassa_especialistas_ao_python(tmp_path):
-    assert rs("minivideo-agentes", "motores") == py("minivideo_agents.cli", "motores")
-
-
 def _video(caminho, segundos=4, audio=True):
     cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10"]
     if audio:
@@ -364,3 +360,204 @@ def test_agentes_limpar_igual(tmp_path):
             saida_rs = (a, b)
         else:
             assert (a, b) == saida_rs
+
+
+# ---------------- especialistas (fase 3c) ----------------
+
+import http.server
+import re
+import shutil
+import threading
+
+needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg ausente")
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+PEDIDOS_ESP = [
+    "cena 1: 00:00:00 até 00:00:01.5 limpe o áudio; cena 2: 00:00:02 até 00:00:03.5 converta para 144p sem IA",
+    "retire os silêncios e coloque legendas",
+    "corte de 00:00:01 até 00:00:03 e faça câmera lenta",
+    "00:00:00 a 00:00:02 interpole para 60 fps depois 00:00:02 a 00:00:04 aumente a resolução para 1080p",
+    "gere um vídeo de um gato andando",
+    "faça algo bonito",
+    "detecte as cenas e normalize o áudio",
+    "corte 00:00:03 até 00:00:01",
+]
+
+
+def sem_variaveis(texto):
+    """Sem o que muda entre duas chamadas: id do job, RAM e disco livres, caminhos e tempos."""
+    texto = re.sub(r"esp-\d{8}-\d{6}(-rep-\d{6})?", "JOB", texto)
+    texto = re.sub(r"RAM disponível: [\d.]+ MiB · disco livre: [\d.]+", "RAM · disco", texto)
+    texto = re.sub(r"(Concluído em) [\d.]+ s", r"\1 N s", texto)
+    return texto
+
+
+def normalizar_registro(o):
+    """job.json/plano.json sem campos que dependem do momento e do caminho de saída."""
+    variaveis = {"job_id", "criado_em", "ram_disponivel_mib", "disco_livre_mib", "versoes", "segundos", "saida", "job"}
+    if isinstance(o, dict):
+        return {k: normalizar_registro(v) for k, v in o.items() if k not in variaveis}
+    if isinstance(o, list):
+        return [normalizar_registro(x) for x in o]
+    if isinstance(o, float) and o == int(o):
+        return int(o)
+    if isinstance(o, str):
+        return re.sub(r"esp-\d{8}-\d{6}", "JOB", o)
+    return o
+
+
+def test_motores_iguais():
+    assert rs("minivideo-agentes", "motores") == py("minivideo_agents.cli", "motores")
+
+
+def test_schemas_embutidos_iguais_e_exportados(tmp_path):
+    for nome in ("diretor", "editor", "fiscal", "continuista", "job"):
+        a = os.path.join(RAIZ, "sistema-rs", "dados", "schemas", f"{nome}.schema.json")
+        b = os.path.join(RAIZ, "src", "minivideo_especialistas", "schemas", f"{nome}.schema.json")
+        assert open(a, "rb").read() == open(b, "rb").read(), nome
+    codigo, out, _ = rs("minivideo-agentes", "--workspace", str(tmp_path / "ws"), "schemas", "--exportar", str(tmp_path / "s"))
+    assert codigo == 0 and len(out.split()) == 5
+    assert sorted(os.listdir(tmp_path / "s")) == sorted(f"{n}.schema.json" for n in
+                                                        ("diretor", "editor", "fiscal", "continuista", "job"))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("pedido", PEDIDOS_ESP)
+def test_especialistas_planejar_igual(tmp_path, pedido):
+    ws, v = str(tmp_path / "ws"), _video(str(tmp_path / "v.mp4"))
+    args = ("--workspace", ws, "especialistas", "planejar", pedido, "--entrada", v, "--orquestrador", "regras")
+    a, b = rs("minivideo-agentes", *args), py("minivideo_agents.cli", *args)
+    assert a[0] == b[0] == 0, a[2] + b[2]
+    assert sem_variaveis(a[1]) == sem_variaveis(b[1])
+    a, b = rs("minivideo-agentes", *args, "--json"), py("minivideo_agents.cli", *args, "--json")
+    ja, jb = json.loads(a[1]), json.loads(b[1])
+    assert normalizar_registro(ja) == normalizar_registro(jb)
+    assert set(ja["versoes"]) >= {"minivideo", "ffmpeg", "schemas_sha256"}
+    assert ja["versoes"]["schemas_sha256"] == jb["versoes"]["schemas_sha256"]
+
+
+def test_especialistas_planejar_sem_entrada_igual(tmp_path):
+    ws = str(tmp_path / "ws")
+    args = ("--workspace", ws, "especialistas", "planejar", "retire os silêncios", "--orquestrador", "regras")
+    a, b = rs("minivideo-agentes", *args), py("minivideo_agents.cli", *args)
+    assert a[0] == b[0] == 0 and sem_variaveis(a[1]) == sem_variaveis(b[1])
+
+
+@needs_ffmpeg
+def test_especialistas_editar_reproduzir_iguais(tmp_path):
+    """Duas cenas: mesmo plano, mesmo job.json, mesmo vídeo; cada versão reproduz o job da outra."""
+    ws, v = str(tmp_path / "ws"), _video(str(tmp_path / "v.mp4"))
+    pedido = PEDIDOS_ESP[0]
+    a = rs("minivideo-agentes", "--workspace", ws, "especialistas", "editar", v, pedido, "-o", str(tmp_path / "rs.mp4"),
+           "--orquestrador", "regras", "--confirmar")
+    b = py("minivideo_agents.cli", "--workspace", ws, "especialistas", "editar", v, pedido, "-o", str(tmp_path / "py.mp4"),
+           "--orquestrador", "regras", "--confirmar")
+    assert a[0] == b[0] == 0, a[2] + b[2]
+    assert sem_variaveis(a[1]).replace("rs.mp4", "X") == sem_variaveis(b[1]).replace("py.mp4", "X")
+    assert "CONTINUÍSTA — veredito: APROVADO" in a[1]
+    reg = lambda saida: re.search(r"registro: (\S+)", saida).group(1)
+    ja, jb = json.load(open(reg(a[1]))), json.load(open(reg(b[1])))
+    assert normalizar_registro(ja) == normalizar_registro(jb)
+    assert ja["resultado"]["saida_sha256"] == jb["resultado"]["saida_sha256"]
+    r = rs("minivideo-agentes", "--workspace", ws, "especialistas", "reproduzir", reg(b[1]), "-o", str(tmp_path / "r1.mp4"),
+           "--confirmar")
+    assert r[0] == 0 and "sha256 da saída IGUAL ao job original" in r[1], r[2]
+    r = py("minivideo_agents.cli", "--workspace", ws, "especialistas", "reproduzir", reg(a[1]), "-o", str(tmp_path / "r2.mp4"),
+           "--confirmar")
+    assert r[0] == 0 and "sha256 da saída IGUAL ao job original" in r[1], r[2]
+    sem = rs("minivideo-agentes", "--workspace", ws, "especialistas", "reproduzir", reg(a[1]))
+    assert sem[0] == 0 and sem[1].endswith("Use --confirmar para executar.\n")
+
+
+@needs_ffmpeg
+def test_especialistas_recusas_iguais(tmp_path):
+    ws, v = str(tmp_path / "ws"), _video(str(tmp_path / "v.mp4"))
+    vazio = str(tmp_path / "vazio")
+    os.makedirs(vazio)
+    # sem whisper no PATH: legendas viram objetivo rejeitado e o plano parcial é recusado
+    env = {"PATH": vazio + os.pathsep + os.path.dirname(shutil.which("ffmpeg")) + os.pathsep + PASTA}
+    args = ("--workspace", ws, "especialistas", "editar", v, "coloque legendas", "-o", str(tmp_path / "s.mp4"),
+            "--orquestrador", "regras", "--confirmar")
+    a, b = rs("minivideo-agentes", *args, env=env), py("minivideo_agents.cli", *args, env=env)
+    assert a[0] == b[0] == 2 and "Recusado: plano parcial" in a[2]
+    assert sem_variaveis(a[2]) == sem_variaveis(b[2])
+    # registro antigo com a entrada alterada: não reproduz
+    ok = rs("minivideo-agentes", "--workspace", ws, "especialistas", "editar", v, "limpe o áudio", "-o",
+            str(tmp_path / "ok.mp4"), "--orquestrador", "regras", "--confirmar")
+    assert ok[0] == 0, ok[2]
+    caminho = re.search(r"registro: (\S+)", ok[1]).group(1)
+    with open(v, "ab") as fh:
+        fh.write(b"\0")
+    a = rs("minivideo-agentes", "--workspace", ws, "especialistas", "reproduzir", caminho, "--confirmar")
+    b = py("minivideo_agents.cli", "--workspace", ws, "especialistas", "reproduzir", caminho, "--confirmar")
+    assert a[0] == b[0] == 2 and a[2] == b[2] == "Não é possível reproduzir: a entrada mudou desde o job original (sha256 diferente)\n"
+
+
+@needs_ffmpeg
+def test_especialistas_executar_plano_da_janela(tmp_path):
+    """Tecla T: o plano mostrado (plano.json) é o que roda, com o mesmo job, e o estado vai para .ui-job.json."""
+    ws, v = str(tmp_path / "ws"), _video(str(tmp_path / "v.mp4"))
+    p = rs("minivideo-agentes", "--workspace", ws, "especialistas", "planejar", "limpe o áudio", "--entrada", v)
+    plano = re.search(r"Plano completo \(JSON validado\): (\S+)", p[1]).group(1)
+    job = json.load(open(plano))["job_id"]
+    saida = str(tmp_path / "s.mp4")
+    r = rs("minivideo-agentes", "--workspace", ws, "especialistas", "executar-plano", plano, "-o", saida, "--estado-ui")
+    assert r[0] == 0, r[2]
+    estado = json.load(open(os.path.join(ws, "Jobs", ".ui-job.json")))
+    assert estado["executando"] is False and estado["msg"] == f"Continuísta: aprovado · concluído: {saida}"
+    assert json.load(open(os.path.join(ws, "Jobs", job, "job.json")))["resultado"]["status"] == "concluido"
+
+
+class _Llm(http.server.BaseHTTPRequestHandler):
+    respostas = []
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        texto = _Llm.respostas.pop(0) if _Llm.respostas else "{}"
+        corpo = json.dumps({"choices": [{"message": {"content": texto}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def log_message(self, *a):
+        pass
+
+
+def test_especialistas_llm_local_e_fallback_iguais(tmp_path):
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Llm)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env = {"MINI_IA_VIDEOS_ORCHESTRATOR_URL": f"http://127.0.0.1:{srv.server_port}/v1",
+               "MINI_IA_VIDEOS_ORCHESTRATOR_TIMEOUT": "5"}
+        ws = str(tmp_path / "ws")
+        args = ("--workspace", ws, "especialistas", "planejar", "limpe o áudio", "--json")
+        base = json.loads(rs("minivideo-agentes", *args, "--orquestrador", "regras")[1])
+        d_llm = dict(base["diretor"], origem="llm")
+        malicioso = json.dumps({"papel": "diretor", "versao": 1, "pedido": "x", "origem": "llm",
+                                "cenas": [{"id": "c1", "descricao": "rm -rf /", "inicio_s": None, "fim_s": None,
+                                           "objetivos": ["executar_shell"]}], "criterios": [], "avisos": []})
+        saidas = []
+        for f, nome in ((rs, "minivideo-agentes"), (py, "minivideo_agents.cli")):
+            _Llm.respostas = ["```json\n" + json.dumps(d_llm) + "\n```", json.dumps(base["editor"])]
+            ok = json.loads(f(nome, *args, "--orquestrador", "qwen", env=env)[1])
+            _Llm.respostas = [malicioso, "isto não é JSON"]
+            auto = json.loads(f(nome, *args, "--orquestrador", "auto", env=env)[1])
+            _Llm.respostas = [malicioso]
+            qwen = f(nome, *args, "--orquestrador", "qwen", env=env)
+            saidas.append((ok, auto, qwen))
+        (ok, auto, qwen), (ok_py, auto_py, qwen_py) = saidas
+        assert ok["diretor"]["origem"] == "llm" and ok["editor"]["origem"] == "llm"
+        assert [r["erro"] for r in ok["llm"]] == [None, None]
+        assert auto["diretor"]["origem"] == "regras" and auto["llm"][0]["fallback"] == "regras"
+        assert [r["erro"] for r in auto["llm"]] == [r["erro"] for r in auto_py["llm"]]
+        for x, y in ((ok, ok_py), (auto, auto_py)):
+            limpar = lambda reg: normalizar_registro({k: v for k, v in reg.items() if k != "llm"})
+            assert limpar(x) == limpar(y)
+        assert qwen[0] != 0 and qwen_py[0] != 0 and "executar_shell" in qwen[2]
+        r = rs("minivideo-agentes", *args, "--orquestrador", "qwen",
+               env={"MINI_IA_VIDEOS_ORCHESTRATOR_URL": "https://api.exemplo.com/v1"})
+        assert r[0] != 0
+    finally:
+        srv.shutdown()

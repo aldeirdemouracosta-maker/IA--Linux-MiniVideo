@@ -610,6 +610,83 @@ impl App {
         }
     }
 
+    /// `Saidas/<nome>_editado.mp4`, sem sobrescrever (`_2`, `_3`...).
+    fn saida_padrao(&self, entrada: &str) -> String {
+        let nome = std::path::Path::new(entrada).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let base = format!("{}/{}_editado", self.ws.pasta("Saidas"), nome);
+        let mut out = format!("{}.mp4", base);
+        let mut i = 2;
+        while std::path::Path::new(&out).exists() {
+            out = format!("{}_{}.mp4", base, i);
+            i += 1;
+        }
+        out
+    }
+
+    /// T: pedido → Diretor, Editor e Fiscal (JSON validado) → plano explicado → E executa
+    /// em segundo plano o mesmo plano que foi mostrado.
+    fn terminal(&mut self) {
+        let entrada = self.b.selecionado().filter(|e| e.tipo() == "vídeo").map(|e| e.caminho.clone());
+        let Some(pedido) = self.perguntar("Terminal de prompt - descreva a edição (ex.: cena 1: 00:00:00 até 00:00:05 \
+                                           limpe o áudio; cena 2: ...)").filter(|p| !p.is_empty()) else {
+            return;
+        };
+        self.msg = format!("Diretor, Editor e Fiscal planejando{}", self.ell());
+        self.desenhar();
+        let mut cmd = Command::new("minivideo-agentes");
+        cmd.arg("--workspace").arg(&self.ws.raiz).args(["especialistas", "planejar", &pedido]).stdin(Stdio::null());
+        if let Some(e) = &entrada {
+            cmd.arg("--entrada").arg(e);
+        }
+        let (ok, out, err) = match cmd.output() {
+            Ok(o) => (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned(),
+                      String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => (false, String::new(), format!("minivideo-agentes não executa: {}", e)),
+        };
+        const MARCA: &str = "Plano completo (JSON validado): ";
+        let plano = out.lines().find_map(|l| l.strip_prefix(MARCA)).map(String::from);
+        let Some(plano) = plano.filter(|_| ok) else {
+            self.msg = "Plano recusado (nada foi executado).".into();
+            let motivo = err.strip_prefix("minivideo-agentes: ").unwrap_or(&err).to_string();
+            self.ver_texto("Plano", &format!("Não foi possível planejar: {}", motivo.trim_start_matches("não foi possível planejar: ")), None, "");
+            return;
+        };
+        let resumo: Vec<&str> = out.lines().filter(|l| !l.starts_with(MARCA)).collect();
+        let job = resumo.first().and_then(|l| l.strip_prefix("Job ")).and_then(|l| l.split(' ').next()).unwrap_or("?").to_string();
+        self.msg = format!("Plano {} pronto (nada foi executado).", job);
+        self.desenhar();
+        // Entrada e saída no topo: com o plano longo o fim do texto fica fora da tela, e quem
+        // confirma com E precisa ver qual arquivo será editado.
+        let (topo, rodape, saida) = match &entrada {
+            Some(e) => {
+                let s = self.saida_padrao(e);
+                (format!("Entrada: {}\nSaída:   {}", e, s), "E executar · Esc cancelar", Some(s))
+            }
+            None => ("Para executar, selecione um vídeo na lista de arquivos antes de abrir o terminal.".to_string(), "Esc fechar", None),
+        };
+        let texto = format!("{}\n\n{}", topo, resumo.join("\n"));
+        let k = self.ver_texto("Plano dos especialistas (nada foi executado)", &texto, Some(rodape), "e");
+        let Some(saida) = saida.filter(|_| k == Tecla::Car('e')) else { return };
+        if self.ler_job() {
+            self.msg = "Já existe um job em execução.".into();
+            return;
+        }
+        // Processo à parte, em grupo próprio: o job continua se a janela fechar e grava o
+        // andamento em Jobs/.ui-job.json (a barra de estado mostra).
+        use std::os::unix::process::CommandExt;
+        let filho = Command::new("minivideo-agentes").arg("--workspace").arg(&self.ws.raiz)
+            .args(["especialistas", "executar-plano", &plano, "-o", &saida, "--estado-ui"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn();
+        match filho {
+            Ok(mut f) => {
+                std::thread::spawn(move || f.wait()); // sem processo zumbi
+                self.msg.clear();
+                self.status_job = format!("Executando job {}{} (Logs/ e Jobs/ mostram cada etapa)", job, self.ell());
+            }
+            Err(e) => self.msg = format!("minivideo-agentes não executa: {}", e),
+        }
+    }
+
     /// A: agentes e disponibilidade real (ferramenta, pesos, dispositivo).
     fn agentes(&mut self) {
         self.msg = format!("Conferindo agentes e dispositivos{}", self.ell());
@@ -754,7 +831,7 @@ impl App {
                 Tecla::Car(c) => match c.to_ascii_lowercase() {
                     'p' => self.previa(),
                     'i' => self.info(),
-                    't' => self.tela_python("terminal"),
+                    't' => self.terminal(),
                     'a' => self.agentes(),
                     'c' => self.tela_python("assistente"),
                     'u' => self.tela_python("atualizacoes"),
