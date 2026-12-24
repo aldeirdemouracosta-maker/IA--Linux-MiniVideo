@@ -47,6 +47,12 @@ jobs:
           cargo test --release
           cargo build --release
           echo "MINIVIDEO_GUARD_BIN=$PWD/target/release/minivideo-guard" >> "$GITHUB_ENV"
+      - name: Janela em Rust (testes e binário)
+        working-directory: ia-linux-minivideo/ui-rs
+        run: |
+          cargo test --release
+          cargo build --release
+          echo "MINIVIDEO_UI_BIN=$PWD/target/release/minivideo-ui" >> "$GITHUB_ENV"
       - run: pip install -e '.[dev]'
       - run: python -m pytest -v
 

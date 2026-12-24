@@ -1,0 +1,756 @@
+//! A janela: pastas à esquerda, arquivos à direita, barra de estado e de teclas. Visual
+//! inspirado no Windows 98 (área teal, janelas cinza-claro, título azul) com foco sempre
+//! visível. As telas de IA e de atualização ainda rodam em Python (minivideo_ui.telas).
+
+use crate::json::{self, Valor};
+use crate::pasta::{tamanho_humano, Item, Navegador, Painel, Workspace, PASTAS};
+use crate::term::{Attr, Tecla, Terminal};
+use std::fs;
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+const PRETO: u8 = 0;
+const VERMELHO: u8 = 1;
+const AZUL: u8 = 4;
+const CIANO: u8 = 6;
+const BRANCO: u8 = 7;
+
+pub const AJUDA: &str = "Teclas
+
+  Tab            alterna entre Pastas e Arquivos
+  Setas / PgUp / PgDn   move a seleção
+  Enter          abre a pasta (ou mostra informações do arquivo)
+  Backspace / Esc   volta para a pasta anterior
+  P              prévia do vídeo (mpv; no console usa a saída DRM)
+  I              informações do arquivo (ffprobe)
+  T              terminal de prompt: Diretor, Editor e Fiscal planejam; você confirma;
+                 o Continuísta confere o resultado
+  C              assistente de prompts: conversa, ficha ao lado e prompt pronto para
+                 Wan2.2, VACE ou LTX (Qwen local se houver; senão, perguntas guiadas)
+  U              atualizações: consulta GitHub/GitLab/Codeberg/Hugging Face, instala
+                 ferramentas na partição de dados (sha256, teste, troca atômica) e reverte
+  A              agentes e onde cada um roda (CPU, Vulkan, CUDA)
+  M              modelos: recomendados, instalados e catálogo (sem downloads)
+  G              sensores da GPU e temperatura da CPU (Safety Guard, somente leitura)
+  D              diagnóstico completo da máquina
+  N              nova pasta
+  R              atualiza a lista e redetecta agentes
+  S              abre um shell (digite 'exit' para voltar)
+  F1 ou ?        esta ajuda
+  Q              sair
+
+Pastas: Projetos, Midia (entrada), Modelos (pesos), Ferramentas (versões
+instaladas pela tecla U), Saidas (resultados), Jobs (arquivos intermediários)
+e Logs (JSONL por job).
+Nada é executado sem confirmação. Recurso indisponível sempre mostra o motivo.";
+
+const TECLAS: [(&str, &str); 12] = [("F1", "Ajuda"), ("T", "Prompt"), ("C", "Assistente"), ("U", "Atualizar"),
+    ("P", "Prévia"), ("I", "Info"), ("A", "Agentes"), ("M", "Modelos"), ("G", "GPU"), ("D", "Diag"),
+    ("N", "Pasta"), ("Q", "Sair")];
+const DESCARTAR: [&str; 7] = ["N", "D", "G", "M", "A", "I", "P"]; // saem da barra quando falta largura
+
+/// Mostra o máximo de teclas que couber; Ajuda, Prompt, Assistente, Atualizar e Sair ficam sempre.
+pub fn barra_de_teclas(largura: usize) -> String {
+    let junta = |itens: &[(&str, &str)], sep: &str| {
+        format!(" {}", itens.iter().map(|(k, v)| format!("{} {}", k, v)).collect::<Vec<_>>().join(sep))
+    };
+    let mut itens: Vec<(&str, &str)> = TECLAS.to_vec();
+    for sep in ["  ", " "] {
+        let t = junta(&itens, sep);
+        if t.chars().count() + 1 <= largura {
+            return t;
+        }
+    }
+    let mut t = String::new();
+    for k in DESCARTAR {
+        itens.retain(|(a, _)| *a != k);
+        t = junta(&itens, " ");
+        if t.chars().count() + 1 <= largura {
+            return t;
+        }
+    }
+    t
+}
+
+/// Quebra um parágrafo em linhas de até `largura` (como textwrap.wrap: mantém o recuo da
+/// primeira linha e corta palavras maiores que a linha).
+pub fn quebrar(para: &str, largura: usize) -> Vec<String> {
+    let largura = largura.max(1);
+    let mut linhas = Vec::new();
+    let mut atual = String::new();
+    let mut n = 0usize;
+    // pedaços: espaços e palavras, na ordem
+    let mut pedacos: Vec<String> = Vec::new();
+    for c in para.chars() {
+        let espaco = c == ' ';
+        match pedacos.last_mut() {
+            Some(p) if p.starts_with(' ') == espaco => p.push(c),
+            _ => pedacos.push(c.to_string()),
+        }
+    }
+    for p in pedacos {
+        let tam = p.chars().count();
+        if p.starts_with(' ') {
+            if n == 0 && !linhas.is_empty() {
+                continue; // espaço no começo de uma linha de continuação
+            }
+            if n + tam > largura {
+                linhas.push(std::mem::take(&mut atual).trim_end().to_string());
+                n = 0;
+                continue;
+            }
+            atual += &p;
+            n += tam;
+            continue;
+        }
+        if n + tam > largura && n > 0 {
+            linhas.push(std::mem::take(&mut atual).trim_end().to_string());
+            n = 0;
+        }
+        let mut resto: Vec<char> = p.chars().collect();
+        while resto.len() > largura - n {
+            let corte = largura - n;
+            atual.extend(resto.drain(..corte));
+            linhas.push(std::mem::take(&mut atual));
+            n = 0;
+        }
+        n += resto.len();
+        atual.extend(resto);
+    }
+    if !atual.trim_end().is_empty() || linhas.is_empty() {
+        linhas.push(atual.trim_end().to_string());
+    }
+    if linhas.len() == 1 && linhas[0].is_empty() {
+        return Vec::new();
+    }
+    linhas
+}
+
+fn ascii(t: &str) -> String {
+    t.replace('—', "-").replace('–', "-").replace('…', "...").replace('◄', "<").replace('→', "->")
+        .replace('≥', ">=").replace('≤', "<=").replace('°', "o")
+}
+
+fn quem(prog: &str) -> Option<String> {
+    let path = std::env::var("PATH").unwrap_or_default();
+    path.split(':').filter(|d| !d.is_empty()).map(|d| format!("{}/{}", d, prog))
+        .find(|p| fs::metadata(p).map_or(false, |m| m.is_file()))
+}
+
+fn processo_vivo(pid: i64) -> bool {
+    extern "C" {
+        fn kill(pid: i32, sinal: i32) -> i32;
+    }
+    pid > 0 && unsafe { kill(pid as i32, 0) } == 0
+}
+
+fn guard_bin() -> String {
+    std::env::var("MINIVIDEO_GUARD_BIN").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "minivideo-guard".into())
+}
+
+/// Roda o guard e lê o JSON da saída (None se ele não existe ou não achou GPU).
+fn guard_json(args: &[&str], entrada: Option<&str>) -> Option<Valor> {
+    let mut c = Command::new(guard_bin());
+    c.args(args).stdout(Stdio::piped()).stderr(Stdio::null());
+    c.stdin(if entrada.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut filho = c.spawn().ok()?;
+    if let (Some(e), Some(mut si)) = (entrada, filho.stdin.take()) {
+        use std::io::Write;
+        let _ = si.write_all(e.as_bytes());
+    }
+    let out = filho.wait_with_output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    json::ler(&String::from_utf8_lossy(&out.stdout)).ok()
+}
+
+/// Lugar onde o job do terminal T (que roda em segundo plano) relata o andamento.
+pub const ESTADO_JOB: &str = ".ui-job.json";
+
+pub struct App {
+    t: Terminal,
+    ws: Workspace,
+    b: Navegador,
+    msg: String,
+    status_job: String,
+    gpu_texto: String,
+    gpu_em: Option<Instant>,
+    guard_estado: Option<Valor>,
+    titulo_atual: Option<String>,
+    console: bool,
+    xterm: bool,
+    mono: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Cor {
+    Mesa,
+    Janela,
+    JanelaNegrito,
+    Titulo,
+    Sel,
+    Barra,
+    Alerta,
+    Fraco,
+}
+
+impl App {
+    pub fn nova(ws: Workspace) -> App {
+        let termo = std::env::var("TERM").unwrap_or_default();
+        let b = Navegador::novo(&ws);
+        let console = termo == "linux";
+        App { t: Terminal::novo(), ws, b, msg: String::new(), status_job: String::new(),
+              gpu_texto: format!("GPU: lendo{}", if console { "..." } else { "…" }), gpu_em: None,
+              guard_estado: None, titulo_atual: None, console, xterm: termo.starts_with("xterm"),
+              mono: std::env::var("MINIVIDEO_UI_MONO").map_or(false, |v| !v.is_empty()) }
+    }
+
+    fn ell(&self) -> &'static str {
+        if self.console { "..." } else { "…" }
+    }
+
+    fn dash(&self) -> &'static str {
+        if self.console { "-" } else { "—" }
+    }
+
+    fn foco(&self) -> &'static str {
+        if self.console { " <" } else { " ◄" }
+    }
+
+    fn cor(&self, c: Cor) -> Attr {
+        let par = |fg, bg| Attr { fg: Some(fg), bg: Some(bg), negrito: false, inverso: false };
+        let inv = Attr { inverso: true, ..Attr::default() };
+        if self.mono {
+            return match c {
+                Cor::Titulo => inv.negrito(),
+                Cor::Sel | Cor::Barra => inv,
+                Cor::Alerta | Cor::JanelaNegrito => Attr::default().negrito(),
+                _ => Attr::default(),
+            };
+        }
+        match c {
+            Cor::Mesa => par(PRETO, CIANO),
+            Cor::Janela => par(PRETO, BRANCO),
+            Cor::JanelaNegrito => par(PRETO, BRANCO).negrito(),
+            Cor::Titulo => par(BRANCO, AZUL).negrito(),
+            Cor::Sel => par(BRANCO, AZUL).negrito(),
+            Cor::Barra => par(PRETO, BRANCO),
+            Cor::Alerta => par(BRANCO, VERMELHO),
+            Cor::Fraco => par(AZUL, BRANCO),
+        }
+    }
+
+    fn por(&mut self, y: usize, x: usize, texto: &str, c: Cor, largura: Option<usize>) {
+        let texto = if self.console { ascii(texto) } else { texto.to_string() };
+        let l = largura.unwrap_or_else(|| texto.chars().count());
+        let a = self.cor(c);
+        self.t.por(y, x, &texto, a, l);
+    }
+
+    /// Nome da janela: "MiniVideo" ou "MiniVideo · <tela>" (OSC 2 do xterm). O teste de
+    /// interface do ISO confere por ele qual tela abriu.
+    fn titulo(&mut self, tela: Option<&str>) {
+        let nome = match tela {
+            Some(t) => format!("MiniVideo · {}", t),
+            None => "MiniVideo".into(),
+        };
+        if !self.xterm || self.titulo_atual.as_deref() == Some(nome.as_str()) {
+            return;
+        }
+        self.t.escrever(&format!("\x1b]2;{}\x07", nome));
+        self.titulo_atual = Some(nome);
+    }
+
+    // ---------- dados vivos ----------
+    fn atualizar_gpu(&mut self) {
+        if self.gpu_em.map_or(false, |t| t.elapsed().as_secs_f64() < 2.0) {
+            return;
+        }
+        self.gpu_em = Some(Instant::now());
+        let leitura = guard_json(&["sample", "--json"], None)
+            .and_then(|v| if let Valor::Lista(mut l) = v { if l.is_empty() { None } else { Some(l.remove(0)) } }
+                          else { None });
+        let Some(l) = leitura else {
+            self.gpu_texto = "GPU: sem sensores".into();
+            return;
+        };
+        let metricas = l.get("metrics").cloned().unwrap_or_else(Valor::obj);
+        let mut entrada = Valor::obj();
+        entrada.set("estado", self.guard_estado.clone().unwrap_or(Valor::Nulo));
+        let mut lt = Valor::obj();
+        lt.set("metrics", metricas.clone());
+        entrada.set("leitura", lt);
+        let decisao = guard_json(&["avaliar"], Some(&entrada.escrever()));
+        let nivel = decisao.as_ref().and_then(|d| d.get("decisao")).and_then(|d| d.get("nivel"))
+            .and_then(Valor::texto).unwrap_or("?").to_string();
+        self.guard_estado = decisao.and_then(|d| d.get("estado").cloned());
+        let id = l.get("device_id").and_then(Valor::texto).unwrap_or("gpu").to_string();
+        let temp = metricas.get("temp_edge_c").and_then(Valor::num);
+        let cpu = metricas.get("temp_cpu_c").and_then(Valor::num);
+        self.gpu_texto = format!("{} {}{} {}", id, temp.map_or("n/d".into(), |t| format!("{:.0}°C", t)),
+                                 cpu.map_or(String::new(), |c| format!(" CPU {:.0}°C", c)), nivel);
+    }
+
+    /// Job do terminal T: o processo em segundo plano grava o andamento em Jobs/.ui-job.json.
+    fn ler_job(&mut self) -> bool {
+        let arq = format!("{}/{}", self.ws.pasta("Jobs"), ESTADO_JOB);
+        let Ok(t) = fs::read_to_string(&arq) else {
+            self.status_job.clear();
+            return false;
+        };
+        let Ok(v) = json::ler(&t) else { return false };
+        let pid = v.get("pid").and_then(Valor::num).unwrap_or(0.0) as i64;
+        let rodando = v.get("executando") == Some(&Valor::Bool(true));
+        if rodando && processo_vivo(pid) {
+            self.status_job = v.get("status").and_then(Valor::texto).unwrap_or("Executando job").to_string();
+            return true;
+        }
+        self.status_job.clear();
+        self.msg = match v.get("msg").and_then(Valor::texto) {
+            Some(m) if !rodando => m.to_string(),
+            _ => "O job terminou sem relatar o resultado (veja Logs/ e Jobs/).".into(),
+        };
+        let _ = fs::remove_file(&arq);
+        self.b.atualizar();
+        false
+    }
+
+    // ---------- desenho ----------
+    fn desenhar(&mut self) {
+        self.titulo(None);
+        self.atualizar_gpu();
+        self.ler_job();
+        self.t.apagar();
+        self.t.cursor(None);
+        let (h, w) = (self.t.altura, self.t.largura);
+        for y in 0..h {
+            self.por(y, 0, "", Cor::Mesa, Some(w));
+        }
+        if h < 12 || w < 50 {
+            self.por(0, 0, "Janela pequena demais (mínimo 50x12).", Cor::Alerta, None);
+            self.t.mostrar();
+            return;
+        }
+        let gpu = format!(" {} ", self.gpu_texto);
+        let sala = w.saturating_sub(gpu.chars().count() + 1);
+        let raiz: Vec<char> = self.ws.raiz.chars().collect();
+        let raiz = if raiz.len() + 24 <= sala {
+            self.ws.raiz.clone()
+        } else {
+            let n = sala.saturating_sub(27).min(raiz.len());
+            format!("{}{}", self.ell(), raiz[raiz.len() - n..].iter().collect::<String>())
+        };
+        let cab = format!(" IA-Linux MiniVideo {} {} ", self.dash(), raiz);
+        self.por(0, 0, &cab, Cor::Titulo, Some(sala));
+        self.por(0, sala, &gpu, Cor::Titulo, Some(w - sala));
+
+        let esq = 16;
+        let (topo, baixo) = (1, h - 3);
+        let foco_e = self.b.painel == Painel::Pastas;
+        let t = format!(" Pastas{}", if foco_e { self.foco() } else { "" });
+        self.por(topo, 0, &t, if foco_e { Cor::Titulo } else { Cor::Fraco }, Some(esq));
+        for (i, f) in PASTAS.iter().enumerate() {
+            let y = topo + 1 + i;
+            if y >= baixo {
+                break;
+            }
+            let ativa = i == self.b.pasta_idx;
+            let c = if ativa && foco_e { Cor::Sel } else if ativa { Cor::JanelaNegrito } else { Cor::Janela };
+            self.por(y, 0, &format!("{}{}", if ativa { " > " } else { "   " }, f), c, Some(esq));
+        }
+        for y in topo + 1 + PASTAS.len()..baixo {
+            self.por(y, 0, "", Cor::Janela, Some(esq));
+        }
+
+        let x = esq + 1;
+        let fw = w - x;
+        let foco_d = !foco_e;
+        let cab = format!(" {}{}", self.b.relativo(), if foco_d { self.foco() } else { "" });
+        self.por(topo, x, &cab, if foco_d { Cor::Titulo } else { Cor::Fraco }, Some(fw));
+        let linhas = baixo - topo - 1;
+        let inicio = if foco_d { (self.b.sel + 1).saturating_sub(linhas) } else { 0 };
+        let larg_nome = fw.saturating_sub(24).max(1);
+        for i in 0..linhas {
+            let y = topo + 1 + i;
+            match self.b.itens.get(inicio + i).cloned() {
+                Some(e) => {
+                    let nome = format!("{}{}", e.nome, if e.pasta { "/" } else { "" });
+                    let nome: String = nome.chars().take(fw.saturating_sub(24)).collect();
+                    let linha = format!(" {:<lw$} {:>9}  {:<8}", nome, tamanho_humano(e.tamanho), e.tipo(),
+                                        lw = larg_nome);
+                    let c = if foco_d && inicio + i == self.b.sel { Cor::Sel } else { Cor::Janela };
+                    self.por(y, x, &linha, c, Some(fw));
+                }
+                None if i == 0 && self.b.itens.is_empty() => self.por(y, x, "  (pasta vazia)", Cor::Janela, Some(fw)),
+                None => self.por(y, x, "", Cor::Janela, Some(fw)),
+            }
+        }
+
+        let mut estado = if self.status_job.is_empty() { self.msg.clone() } else { self.status_job.clone() };
+        if !self.ws.persistente() {
+            if !estado.is_empty() {
+                estado += "  |  ";
+            }
+            estado += "Sem partição MV_DADOS: arquivos em RAM somem ao desligar (Q → [p] prepara um disco)";
+            self.por(h - 2, 0, &format!(" {}", estado), Cor::Alerta, Some(w));
+        } else {
+            let e = if estado.is_empty() { "Pronto.".to_string() } else { estado };
+            self.por(h - 2, 0, &format!(" {}", e), Cor::Barra, Some(w));
+        }
+        let barra = barra_de_teclas(w);
+        self.por(h - 1, 0, &barra, Cor::Titulo, Some(w));
+        self.t.mostrar();
+    }
+
+    // ---------- diálogos ----------
+    /// Texto rolável. Devolve a tecla que fechou (Esc, Enter, q ou uma letra de `teclas`).
+    fn ver_texto(&mut self, titulo: &str, texto: &str, rodape: Option<&str>, teclas: &str) -> Tecla {
+        let sep = format!(" {} ", "—");
+        let tela = titulo.split(sep.as_str()).next().unwrap_or(titulo).to_string();
+        self.titulo(Some(&tela));
+        let rodape = rodape.unwrap_or("Esc/Enter fecha · Setas rolam").to_string();
+        let mut pos = 0usize;
+        loop {
+            let (h, w) = (self.t.altura, self.t.largura);
+            let mut linhas: Vec<String> = Vec::new();
+            for para in texto.lines() {
+                let q = quebrar(para, w.saturating_sub(6));
+                if q.is_empty() { linhas.push(String::new()) } else { linhas.extend(q) }
+            }
+            let caixa = h.saturating_sub(4);
+            let area = caixa.saturating_sub(2);
+            self.por(1, 1, &format!(" {} ", titulo), Cor::Titulo, Some(w - 2));
+            for i in 0..area {
+                let l = linhas.get(pos + i).cloned().unwrap_or_default();
+                self.por(2 + i, 1, &format!("  {}", l), Cor::Janela, Some(w - 2));
+            }
+            self.por(caixa, 1, &format!(" {} ", rodape), Cor::Barra, Some(w - 2));
+            self.t.mostrar();
+            let max = linhas.len().saturating_sub(area);
+            match self.t.tecla(-1) {
+                Some(k @ (Tecla::Esc | Tecla::Enter | Tecla::Car('q'))) => return k,
+                Some(Tecla::Car(c)) if teclas.contains(c.to_ascii_lowercase()) => {
+                    return Tecla::Car(c.to_ascii_lowercase())
+                }
+                Some(Tecla::Baixo | Tecla::Car('j')) => pos = (pos + 1).min(max),
+                Some(Tecla::Cima | Tecla::Car('k')) => pos = pos.saturating_sub(1),
+                Some(Tecla::PgDn) => pos = (pos + area).min(max),
+                Some(Tecla::PgUp) => pos = pos.saturating_sub(area),
+                _ => {}
+            }
+        }
+    }
+
+    /// Linha de edição simples. Enter confirma, Esc cancela.
+    fn perguntar(&mut self, rotulo: &str) -> Option<String> {
+        let anterior = self.titulo_atual.clone();
+        let tela = rotulo.split(" - ").next().unwrap_or(rotulo).split(" (").next().unwrap_or(rotulo).to_string();
+        self.titulo(Some(&tela));
+        let mut buf: Vec<char> = Vec::new();
+        let resp = loop {
+            let (h, w) = (self.t.altura, self.t.largura);
+            let y = h / 2;
+            let vis: String = buf.iter().skip(buf.len().saturating_sub(w.saturating_sub(8))).collect();
+            self.por(y - 2, 2, &format!(" {} ", rotulo), Cor::Titulo, Some(w - 4));
+            self.por(y - 1, 2, "", Cor::Janela, Some(w - 4));
+            self.por(y, 2, &format!(" > {}", vis), Cor::Janela, Some(w - 4));
+            self.por(y + 1, 2, " Enter confirma · Esc cancela ", Cor::Barra, Some(w - 4));
+            self.t.cursor(Some((y, (5 + vis.chars().count()).min(w - 3))));
+            self.t.mostrar();
+            match self.t.tecla(-1) {
+                Some(Tecla::Enter) => break Some(buf.iter().collect::<String>().trim().to_string()),
+                Some(Tecla::Esc) => break None,
+                Some(Tecla::Apagar) => {
+                    buf.pop();
+                }
+                Some(Tecla::Car(c)) if !c.is_control() => buf.push(c),
+                _ => {}
+            }
+        };
+        self.t.cursor(None);
+        if let Some(a) = anterior {
+            let tela = a.split_once(" · ").map(|(_, t)| t.to_string());
+            self.titulo(tela.as_deref());
+        }
+        resp
+    }
+
+    // ---------- programas externos ----------
+    /// Roda um programa fora da janela. Com `log`, o stderr vai para esse arquivo (avisos de
+    /// bibliotecas como ALSA/EGL embaralhavam a janela; o arquivo guarda o motivo de uma falha).
+    fn externo(&mut self, cmd: &[String], log: Option<&str>) -> i32 {
+        self.t.sair();
+        let mut c = Command::new(&cmd[0]);
+        c.args(&cmd[1..]);
+        if let Some(l) = log {
+            if let Ok(f) = fs::OpenOptions::new().create(true).append(true).open(l) {
+                c.stderr(f);
+            }
+        }
+        let rc = match c.status() {
+            Ok(s) => s.code().unwrap_or_else(|| {
+                use std::os::unix::process::ExitStatusExt;
+                128 + s.signal().unwrap_or(0)
+            }),
+            Err(e) => {
+                self.msg = format!("falha ao executar {}: {}", cmd[0], e);
+                1
+            }
+        };
+        self.t.entrar();
+        self.titulo_atual = None; // o programa pode ter mudado o nome da janela
+        rc
+    }
+
+    /// Telas que ainda rodam em Python (fase 1 da migração): T, C, U, M, A e D.
+    fn tela_python(&mut self, tela: &str) {
+        let estado = format!("{}/.ui-tela-{}.json", self.ws.pasta("Jobs"), std::process::id());
+        let _ = fs::remove_file(&estado);
+        let py = std::env::var("MINIVIDEO_PYTHON").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "python3".into());
+        let mut cmd: Vec<String> = vec![py, "-m".into(), "minivideo_ui.telas".into(), tela.into(),
+                                        "--workspace".into(), self.ws.raiz.clone(), "--pasta".into(),
+                                        self.b.atual.clone(), "--estado".into(), estado.clone()];
+        if let Some(e) = self.b.selecionado() {
+            cmd.push("--arquivo".into());
+            cmd.push(e.nome.clone());
+        }
+        let rc = self.externo(&cmd, None);
+        let msg = fs::read_to_string(&estado).ok().and_then(|t| json::ler(&t).ok())
+            .and_then(|v| v.get("msg").and_then(Valor::texto).map(String::from));
+        let _ = fs::remove_file(&estado);
+        self.msg = match msg {
+            Some(m) => m,
+            None if rc != 0 => format!("A tela {} falhou (python saiu com {}).", tela, rc),
+            None => String::new(),
+        };
+        self.b.atualizar();
+    }
+
+    // ---------- ações ----------
+    fn previa(&mut self) {
+        let Some(e) = self.b.selecionado().cloned().filter(|e| matches!(e.tipo(), "vídeo" | "áudio" | "imagem"))
+        else {
+            self.msg = "Selecione um vídeo, áudio ou imagem na lista de arquivos.".into();
+            return;
+        };
+        if quem("mpv").is_some() {
+            let logs = self.ws.pasta("Logs");
+            let detalhe = format!("{}/mpv-detalhe.log", logs);
+            // sem placa de som o mpv tocava o vídeo inteiro e saía com 2 ("audio output
+            // initialization failed"); com o fallback ele toca sem som
+            let mut cmd: Vec<String> = vec!["mpv".into(), "--msg-level=all=warn".into(),
+                                            "--audio-fallback-to-null=yes".into(), format!("--log-file={}", detalhe)];
+            if self.console {
+                cmd.push("--vo=drm".into());
+            }
+            cmd.push(e.caminho.clone());
+            let rc = self.externo(&cmd, Some(&format!("{}/mpv.log", logs)));
+            if rc != 0 && rc != 4 {
+                // 4 = saiu pelo teclado (q/Esc)
+                self.msg = format!("A prévia falhou (mpv saiu com {}); detalhes em Logs/mpv-detalhe.log", rc);
+            }
+        } else if quem("ffplay").is_some() {
+            let cmd: Vec<String> = ["ffplay", "-autoexit", "-loglevel", "error", &e.caminho].iter()
+                .map(|s| s.to_string()).collect();
+            self.externo(&cmd, None);
+        } else {
+            self.msg = "Prévia indisponível: mpv e ffplay ausentes.".into();
+        }
+    }
+
+    fn info(&mut self) {
+        let Some(e) = self.b.selecionado().cloned().filter(|e| !e.pasta) else {
+            self.msg = "Selecione um arquivo.".into();
+            return;
+        };
+        let texto = texto_info(&e);
+        self.ver_texto("Informações", &texto, None, "");
+    }
+
+    fn gpu(&mut self) {
+        let leituras = match guard_json(&["sample", "--json"], None) {
+            Some(Valor::Lista(l)) if !l.is_empty() => l,
+            _ => {
+                self.ver_texto("GPU", "Nenhuma GPU encontrada (AMD pelo sysfs /sys/class/drm ou NVIDIA pelo \
+                                       nvidia-smi).", None, "");
+                return;
+            }
+        };
+        let dispositivos = match guard_json(&["detect", "--json"], None) {
+            Some(Valor::Lista(l)) => l,
+            _ => Vec::new(),
+        };
+        let mut out: Vec<String> = Vec::new();
+        for l in &leituras {
+            let id = l.get("device_id").and_then(Valor::texto).unwrap_or("?");
+            let d = dispositivos.iter().find(|d| d.get("id").and_then(Valor::texto) == Some(id));
+            let campo = |k: &str| d.and_then(|d| d.get(k)).and_then(Valor::texto).unwrap_or("None").to_string();
+            out.push(format!("{} ({}, driver {})", id, campo("pci_device"), campo("driver")));
+            if let Some(Valor::Obj(m)) = l.get("metrics") {
+                for (k, v) in m {
+                    let val = v.num().map_or("indisponível".into(), |n| format!("{:.1}", n));
+                    out.push(format!("  {:<16} {}", k, val));
+                }
+            }
+            if let Some(Valor::Lista(erros)) = l.get("errors") {
+                out.extend(erros.iter().filter_map(Valor::texto).map(|e| format!("  aviso: {}", e)));
+            }
+        }
+        self.ver_texto("GPU — somente leitura", &out.join("\n"), None, "");
+    }
+
+    fn nova_pasta(&mut self) {
+        let rotulo = format!("Nova pasta em {}", self.b.relativo());
+        if let Some(nome) = self.perguntar(&rotulo).filter(|n| !n.is_empty()) {
+            match self.b.nova_pasta(&nome) {
+                Ok(_) => {
+                    self.b.painel = Painel::Arquivos;
+                    self.msg = format!("Pasta criada: {}", nome);
+                }
+                Err(e) => self.msg = e,
+            }
+        }
+    }
+
+    // ---------- laço ----------
+    pub fn rodar(&mut self) {
+        loop {
+            self.desenhar();
+            let Some(k) = self.t.tecla(500) else { continue };
+            self.msg.clear();
+            match k {
+                Tecla::Car('q' | 'Q') => {
+                    if self.ler_job() {
+                        self.msg = "Há um job em execução; aguarde terminar.".into();
+                        continue;
+                    }
+                    return;
+                }
+                Tecla::Tab => self.b.alternar(),
+                Tecla::Baixo | Tecla::Car('j') => self.b.mover(1),
+                Tecla::Cima | Tecla::Car('k') => self.b.mover(-1),
+                Tecla::PgDn => self.b.mover(10),
+                Tecla::PgUp => self.b.mover(-10),
+                Tecla::Direita if self.b.painel == Painel::Pastas => self.b.alternar(),
+                Tecla::Enter | Tecla::Direita => {
+                    if self.b.entrar().is_some() {
+                        self.info();
+                    }
+                }
+                Tecla::Apagar | Tecla::Esc | Tecla::Esquerda => self.b.voltar(),
+                Tecla::F1 | Tecla::Car('?') => {
+                    self.ver_texto("Ajuda", AJUDA, None, "");
+                }
+                Tecla::Car(c) => match c.to_ascii_lowercase() {
+                    'p' => self.previa(),
+                    'i' => self.info(),
+                    't' => self.tela_python("terminal"),
+                    'a' => self.tela_python("agentes"),
+                    'c' => self.tela_python("assistente"),
+                    'u' => self.tela_python("atualizacoes"),
+                    'm' => self.tela_python("modelos"),
+                    'g' => self.gpu(),
+                    'd' => self.tela_python("diagnostico"),
+                    'n' => self.nova_pasta(),
+                    's' => {
+                        let sh = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+                        self.externo(&[sh], None);
+                    }
+                    'r' => {
+                        self.b.atualizar();
+                        self.msg = "Lista e agentes atualizados.".into();
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+
+    pub fn encerrar(&mut self) {
+        self.t.sair();
+    }
+}
+
+/// Informações do arquivo pelo ffprobe (o mesmo resumo da versão Python).
+pub fn texto_info(e: &Item) -> String {
+    let cab = format!("{}\n{}", e.caminho, tamanho_humano(e.tamanho));
+    if quem("ffprobe").is_none() {
+        return format!("{}\n\nffprobe ausente: detalhes indisponíveis.", cab);
+    }
+    let out = Command::new("ffprobe").args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format"])
+        .arg(&e.caminho).stdin(Stdio::null()).output();
+    let out = match out {
+        Ok(o) if o.status.success() => o,
+        Ok(o) => {
+            let err: String = String::from_utf8_lossy(&o.stderr).trim().chars().take(300).collect();
+            return format!("{}\n\nNão é mídia legível: ffprobe não conseguiu ler {}: {}", cab, e.caminho, err);
+        }
+        Err(err) => return format!("{}\n\nNão é mídia legível: {}", cab, err),
+    };
+    let Ok(d) = json::ler(&String::from_utf8_lossy(&out.stdout)) else {
+        return format!("{}\n\nNão é mídia legível: saída do ffprobe inválida", cab);
+    };
+    let fluxos = match d.get("streams") {
+        Some(Valor::Lista(l)) => l.clone(),
+        _ => Vec::new(),
+    };
+    let do_tipo = |t: &str| fluxos.iter().find(|s| s.get("codec_type").and_then(Valor::texto) == Some(t)).cloned();
+    let (video, audio) = (do_tipo("video"), do_tipo("audio"));
+    let num_ou_texto = |v: Option<&Valor>| match v {
+        Some(Valor::Num(n)) => format!("{}", n),
+        Some(Valor::Texto(s)) => s.clone(),
+        _ => "None".into(),
+    };
+    let duracao = d.get("format").and_then(|f| f.get("duration")).and_then(Valor::texto)
+        .and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+    let mut linhas = vec![e.caminho.clone(), format!("Tamanho: {}", tamanho_humano(e.tamanho)),
+                          format!("Duração: {:.2} s", duracao)];
+    if let Some(v) = &video {
+        let fps = v.get("r_frame_rate").and_then(Valor::texto).and_then(|r| {
+            let (n, d) = r.split_once('/')?;
+            let (n, d): (f64, f64) = (n.parse().ok()?, d.parse().ok()?);
+            if d != 0.0 { Some(n / d) } else { None }
+        }).unwrap_or(0.0);
+        linhas.push(format!("Vídeo: {} {}x{} {:.2} fps", num_ou_texto(v.get("codec_name")),
+                            num_ou_texto(v.get("width")), num_ou_texto(v.get("height")), fps));
+    }
+    linhas.push(match &audio {
+        Some(a) => format!("Áudio: {} {} Hz", num_ou_texto(a.get("codec_name")), num_ou_texto(a.get("sample_rate"))),
+        None => "Áudio: nenhum".into(),
+    });
+    linhas.join("\n")
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn barra_cabe_na_largura() {
+        assert!(barra_de_teclas(200).contains("Q Sair") && barra_de_teclas(200).contains("G GPU"));
+        let estreita = barra_de_teclas(70);
+        assert!(estreita.chars().count() < 70 && estreita.contains("F1 Ajuda") && estreita.contains("Q Sair"));
+        assert!(!estreita.contains("N Pasta"));
+    }
+
+    #[test]
+    fn quebra_como_textwrap() {
+        assert_eq!(quebrar("", 10), Vec::<String>::new());
+        assert_eq!(quebrar("  Tab  alterna", 40), vec!["  Tab  alterna"]);
+        assert_eq!(quebrar("um dois tres quatro", 9), vec!["um dois", "tres", "quatro"]);
+        assert_eq!(quebrar("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+    }
+
+    #[test]
+    fn texto_ascii_no_console() {
+        assert_eq!(ascii("a — b … ◄ 40°C"), "a - b ... < 40oC");
+    }
+
+    #[test]
+    fn existe_caminho_para_a_pasta() {
+        assert!(Path::new("/").exists());
+    }
+}

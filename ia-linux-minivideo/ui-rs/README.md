@@ -1,0 +1,19 @@
+# minivideo-ui (Rust)
+
+Janela de pastas do IA-Linux MiniVideo. Só usa a biblioteca padrão do Rust, sem crates externos.
+
+- **Terminal:** modo cbreak pelo termios da glibc, teclas CSI/SS3 (xterm e console Linux) e uma tela em memória que só reescreve as linhas que mudaram.
+- **Nativo em Rust (fase 1):** pastas e arquivos, Tab, setas, PgUp/PgDn, Enter, Esc, F1/? (ajuda), P (prévia no mpv), I (ffprobe), G (sensores pelo `minivideo-guard`), N (nova pasta), R, S (shell) e Q.
+  - A barra de cima mostra a GPU e a CPU a cada 2 s (`minivideo-guard sample --json` e `avaliar`).
+- **Ainda em Python:** T (terminal de prompt), C (assistente), U (atualizações), M (modelos), A (agentes) e D (diagnóstico).
+  - A janela abre `python3 -m minivideo_ui.telas <tela>` com a pasta e o arquivo selecionados e lê a mensagem final de um JSON.
+  - O job do T roda num processo à parte e grava o andamento em `Jobs/.ui-job.json`; a barra de estado mostra o andamento e o resultado.
+
+```
+cargo test && cargo build --release
+target/release/minivideo-ui --workspace /tmp/mv
+```
+
+Os testes de tela (`tests/test_ui.py`) rodam este binário num pseudo-terminal: o `conftest.py` compila o crate e define `MINIVIDEO_UI_BIN`.
+Com `MINIVIDEO_UI_BIN=python`, os mesmos testes rodam a janela antiga em Python.
+No ISO, o binário é compilado pelo pacote Buildroot `minivideo-ui`.

@@ -1,0 +1,19 @@
+[package]
+name = "minivideo-ui"
+version = "0.5.0"
+edition = "2021"
+description = "Janela de pastas do IA-Linux MiniVideo (terminal, só teclado)"
+publish = false
+
+[[bin]]
+name = "minivideo-ui"
+path = "src/main.rs"
+
+# Sem dependências externas: só a biblioteca padrão (compila offline no Buildroot).
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

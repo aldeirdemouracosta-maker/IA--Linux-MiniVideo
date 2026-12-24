@@ -21,10 +21,10 @@ aceito quando estiver instalado.
 
 | Comando | O que faz |
 |---|---|
-| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt |
+| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt; em Rust (`ui-rs/`), as telas T, C, U, M, A e D ainda em Python |
 | `minivideo-agentes` | dispositivos, agentes, `plano`, `executar`, `motores` (matriz CUDA/Vulkan/CPU), `schemas` e `especialistas planejar/editar/reproduzir` |
 | `minivideo-modelos` | catálogo, inventário (formato pelo cabeçalho), organizar, verificar (sha256 com cache), recomendar por hardware, instruções manuais e calibração com `llama-bench`; **nenhum download automático** |
-| `minivideo-guard` | Hardware Safety Guard somente leitura (RX 580 via sysfs; NVIDIA via `nvidia-smi`) |
+| `minivideo-guard` | Hardware Safety Guard somente leitura (RX 580 via sysfs; NVIDIA via `nvidia-smi`), em Rust (`guard-rs/`) |
 | `minivideo-audit` | auditoria da máquina, sem root e sem rede |
 | `image/` | camada Buildroot do ISO (defconfig, pacotes, overlay, scripts) |
 
@@ -34,9 +34,10 @@ aceito quando estiver instalado.
 cd ia-linux-minivideo
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
+(cd ui-rs && cargo build --release)             # a janela é em Rust
 python -m pytest -q
 
-minivideo-ui                                   # interface; F1 mostra as teclas
+ui-rs/target/release/minivideo-ui              # interface; F1 mostra as teclas
 minivideo-agentes dispositivos                 # CPU, dGPU/APU Vulkan, CUDA
 minivideo-agentes agentes                      # quem está pronto e o que falta
 minivideo-agentes plano "corte 00:00:15 até 00:00:30, retire os silêncios e melhore para 1080p"

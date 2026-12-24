@@ -112,7 +112,8 @@ if [ -n "$DISCO" ]; then
     say "disco $DISCO preparado como MV_DADOS"
 fi
 
-python3 -c "import curses, minivideo_ui.app" || fail "interface (curses) não importa"
+python3 -c "import curses, minivideo_ui.telas" || fail "telas Python da interface (curses) não importam"
+minivideo-ui --help > /dev/null 2>&1 || fail "minivideo-ui (Rust) não executa"
 whisper-cli --help > /dev/null 2>&1 || fail "whisper-cli não executa"
 llama-server --version > /dev/console 2>&1 || fail "llama-server não executa"
 

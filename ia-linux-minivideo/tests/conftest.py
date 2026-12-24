@@ -68,4 +68,20 @@ def _binario_do_guard():
     os.environ["MINIVIDEO_GUARD_BIN"] = os.path.abspath(exe)
 
 
+def _binario_da_janela():
+    """Compila ui-rs (janela em Rust) se preciso e aponta MINIVIDEO_UI_BIN para ele.
+    MINIVIDEO_UI_BIN=python testa a janela antiga em Python."""
+    if os.environ.get("MINIVIDEO_UI_BIN") == "python":
+        del os.environ["MINIVIDEO_UI_BIN"]
+        return
+    if os.environ.get("MINIVIDEO_UI_BIN"):
+        return
+    raiz = os.path.join(os.path.dirname(__file__), "..", "ui-rs")
+    exe = os.path.join(raiz, "target", "release", "minivideo-ui")
+    if not os.access(exe, os.X_OK):
+        subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=raiz, check=True)
+    os.environ["MINIVIDEO_UI_BIN"] = os.path.abspath(exe)
+
+
 _binario_do_guard()
+_binario_da_janela()

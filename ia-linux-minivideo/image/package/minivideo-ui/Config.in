@@ -1,0 +1,13 @@
+config BR2_PACKAGE_MINIVIDEO_UI
+	bool "minivideo-ui"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Janela de pastas do IA-Linux MiniVideo, em Rust (ui-rs/): navegação,
+	  prévia (mpv), informações (ffprobe), sensores (minivideo-guard),
+	  ajuda e nova pasta. As telas de IA e de atualização (T, C, U, M, A,
+	  D) ainda abrem o código Python de minivideo-tools. Sem dependências
+	  externas.
+
+comment "minivideo-ui precisa de um toolchain com suporte a Rust"
+	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS

@@ -1,4 +1,7 @@
-"""Roda ``minivideo-ui`` num pseudo-terminal real e renderiza a tela com pyte."""
+"""Roda ``minivideo-ui`` num pseudo-terminal real e renderiza a tela com pyte.
+
+Com ``MINIVIDEO_UI_BIN`` (o conftest compila ui-rs) a janela testada é a versão em Rust;
+sem ela, a versão Python (``python -m minivideo_ui``)."""
 
 import fcntl
 import os
@@ -22,6 +25,10 @@ class Tui:
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             os.environ.update({"TERM": "xterm", "LANG": "C.UTF-8", "ESCDELAY": "25",
                                "LINES": str(rows), "COLUMNS": str(cols)}, **(env or {}))
+            exe = os.environ.get("MINIVIDEO_UI_BIN")
+            if exe:  # janela em Rust; as telas Python (T, C, U, M, A, D) usam este mesmo Python
+                os.environ["MINIVIDEO_PYTHON"] = sys.executable
+                os.execv(exe, [exe, "--workspace", workspace])
             os.execvp(sys.executable, [sys.executable, "-m", "minivideo_ui", "--workspace", workspace])
         self.pid, self.fd = pid, fd
         self.pump(1.5)
