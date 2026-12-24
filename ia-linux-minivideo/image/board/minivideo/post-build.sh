@@ -6,6 +6,9 @@ TARGET_DIR="$1"
 # O ISO é dedicado a vídeo: nenhum serviço da base IA Linux Minimal (ai-core,
 # ia-shell) deve estar presente — o defconfig não seleciona esses pacotes. Nem Python:
 # desde a fase 4 tudo o que o MiniVideo roda é Rust (ou C/C++ das ferramentas).
+# Sobras de pacotes de compilação sem o interpretador (xcbgen do xcb-proto, gi/overrides do
+# gobject-introspection; run 51629451162): nada no ISO as usa.
+rm -rf "${TARGET_DIR}"/usr/lib/python3.*
 for f in usr/bin/ai-core usr/bin/ia-shell usr/bin/python3 usr/bin/minivideo-ui-py; do
     if [ -e "${TARGET_DIR}/${f}" ]; then
         echo "post-build: ${f} não deveria estar no ISO de vídeo" >&2
