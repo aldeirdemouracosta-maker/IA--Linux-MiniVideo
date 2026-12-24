@@ -6,14 +6,18 @@
 //! - `minivideo-wifi`: procura redes e conecta, sem gravar a senha.
 //! - `minivideo-modelos`: catálogo, inventário, verificação, recomendação e download pedido.
 
+pub mod agentes;
+pub mod agentes_cli;
 pub mod audit;
 pub mod comum;
 pub mod diagnostico;
 pub mod disco;
 pub mod dispositivos;
+pub mod executor;
 #[allow(dead_code)]
 pub mod json;
 pub mod modelos;
 pub mod rede;
+pub mod regex;
 pub mod sha256;
 pub mod wifi;

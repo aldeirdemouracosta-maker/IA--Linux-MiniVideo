@@ -610,6 +610,20 @@ impl App {
         }
     }
 
+    /// A: agentes e disponibilidade real (ferramenta, pesos, dispositivo).
+    fn agentes(&mut self) {
+        self.msg = format!("Conferindo agentes e dispositivos{}", self.ell());
+        self.desenhar();
+        let texto = match Command::new("minivideo-agentes").arg("--workspace").arg(&self.ws.raiz).arg("painel")
+            .stdin(Stdio::null()).output() {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
+            Ok(o) => String::from_utf8_lossy(&o.stderr).into_owned(),
+            Err(e) => format!("minivideo-agentes não executa: {}", e),
+        };
+        self.msg.clear();
+        self.ver_texto("Agentes", texto.trim_end(), None, "");
+    }
+
     /// M: recomendados, o que há em Modelos/ e o catálogo; B baixa um modelo (com sha256 conferido).
     fn modelos(&mut self) {
         let (ok, texto, erro) = self.cmd_modelos(&["painel"]);
@@ -741,7 +755,7 @@ impl App {
                     'p' => self.previa(),
                     'i' => self.info(),
                     't' => self.tela_python("terminal"),
-                    'a' => self.tela_python("agentes"),
+                    'a' => self.agentes(),
                     'c' => self.tela_python("assistente"),
                     'u' => self.tela_python("atualizacoes"),
                     'm' => self.modelos(),

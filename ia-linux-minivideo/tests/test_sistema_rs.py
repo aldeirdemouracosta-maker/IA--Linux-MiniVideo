@@ -225,3 +225,142 @@ def test_catalogo_do_rust_e_o_mesmo_do_python():
     a = open(os.path.join(raiz, "sistema-rs", "dados", "catalogo.json"), "rb").read()
     b = open(os.path.join(raiz, "src", "minivideo_modelos", "catalogo.json"), "rb").read()
     assert a == b, "atualize as duas cópias do catálogo juntas"
+
+
+# ---------- minivideo-agentes ----------
+
+PEDIDOS = [
+    "corte 00:00:15 até 00:00:30, retire os silêncios, coloque legendas e melhore para 1080p",
+    "remova os silêncios da entrevista e limpe o áudio", "remova o ruído", "remova as pausas",
+    "remova o carro do fundo", "troque o fundo por uma praia", "reduza o chiado", "câmera lenta 4x",
+    "converta para 720p sem IA", "crie um vídeo de uma floresta", "detecte as cenas", "corte 00:00:30 até 00:00:10",
+    "faça algo bonito", "corte o trecho final", "aumente a resolução", "suavize para 60 fps", "transcreva a fala",
+    "normalize o volume", "corte 1:02–1:05.5 e deixe em 4K", "deixe em 2160p e em full hd", "converta para 100p",
+]
+
+
+@pytest.mark.parametrize("pedido", PEDIDOS)
+def test_agentes_plano_igual(tmp_path, pedido):
+    ws = str(tmp_path / "ws")
+    r = rs("minivideo-agentes", "--workspace", ws, "plano", pedido)
+    assert r == py("minivideo_agents.cli", "--workspace", ws, "plano", pedido)
+
+
+def test_agentes_listas_iguais(tmp_path):
+    ws = str(tmp_path / "ws")
+    for args in (["dispositivos"], ["agentes"]):
+        assert rs("minivideo-agentes", "--workspace", ws, *args) == py("minivideo_agents.cli", "--workspace", ws, *args)
+    assert json.loads(rs("minivideo-agentes", "--workspace", ws, "agentes", "--json")[1]) == \
+        json.loads(py("minivideo_agents.cli", "--workspace", ws, "agentes", "--json")[1])
+    painel = rs("minivideo-agentes", "--workspace", ws, "painel")[1]
+    assert "[OK] Cortador — corta trechos por tempo" in painel and "dispositivo: cpu (cpu)" in painel
+
+
+def test_agentes_repassa_especialistas_ao_python(tmp_path):
+    assert rs("minivideo-agentes", "motores") == py("minivideo_agents.cli", "motores")
+
+
+def _video(caminho, segundos=4, audio=True):
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10"]
+    if audio:
+        cmd += ["-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000"]
+    cmd += ["-t", str(segundos), "-c:v", "libx264", "-pix_fmt", "yuv420p"] + (["-c:a", "aac"] if audio else [])
+    subprocess.run(cmd + [caminho], check=True)
+    return caminho
+
+
+def _sondar(caminho):
+    from minivideo_agents.executor import probe
+    return probe(caminho)
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="ffmpeg ausente")
+def test_agentes_executar_corte_audio_escala_cenas(tmp_path):
+    ws = str(tmp_path / "ws")
+    os.makedirs(ws + "/Midia")
+    src = _video(ws + "/Midia/in.mp4")
+    pedido = "corte 00:00:01 até 00:00:03, limpe o áudio, detecte as cenas e converta para 180p sem IA"
+    saidas = {}
+    for nome, cmd in (("rs", rs), ("py", py)):
+        out = f"{ws}/Saidas/{nome}.mp4"
+        alvo = "minivideo-agentes" if nome == "rs" else "minivideo_agents.cli"
+        codigo, texto, erro = cmd(alvo, "--workspace", ws, "executar", src, pedido, "-o", out, "--job-id", f"t-{nome}",
+                                  "--confirmar")
+        assert codigo == 0, erro
+        assert f"Concluído: {out} (job t-{nome}; log em {ws}/Logs)" in texto
+        saidas[nome] = _sondar(out)
+        log = [json.loads(linha) for linha in open(f"{ws}/Logs/t-{nome}.agentes.jsonl")]
+        assert log[0]["tipo"] == "inicio" and log[-1]["tipo"] == "fim" and log[-1]["ok"]
+        assert [e["tipo"] for e in log if e["tipo"] in ("comando", "resultado")] and log[-1]["artefatos"]["cenas"]
+        assert open(f"{ws}/Jobs/t-{nome}/cenas.csv").read().startswith("cena,inicio_s\n1,0.000\n")
+    r, p = saidas["rs"], saidas["py"]
+    assert abs(r["duracao"] - 2.0) < 0.3 and r["altura"] == p["altura"] == 180 and r["audio"]
+    assert abs(r["duracao"] - p["duracao"]) < 0.05
+    assert open(f"{ws}/Jobs/t-rs/cenas.csv").read() == open(f"{ws}/Jobs/t-py/cenas.csv").read()
+    # os mesmos comandos, na mesma ordem
+    cmds = {n: [e["cmd"] for e in map(json.loads, open(f"{ws}/Logs/t-{n}.agentes.jsonl")) if e["tipo"] == "comando"]
+            for n in ("rs", "py")}
+    assert [[a.replace("t-rs", "t-py").replace("/rs.mp4", "/py.mp4") for a in c] for c in cmds["rs"]] == cmds["py"]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("ffmpeg"), reason="ffmpeg ausente")
+def test_agentes_executar_legendas_e_recusas(tmp_path):
+    ws = str(tmp_path / "ws")
+    os.makedirs(ws + "/Midia")
+    os.makedirs(ws + "/Modelos/whisper")
+    open(ws + "/Modelos/whisper/ggml-base.bin", "w").close()
+    (tmp_path / "bin").mkdir()
+    fake = tmp_path / "bin" / "whisper-cli"
+    fake.write_text('#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = "-of" ] && OF="$2"; shift; done\n'
+                    'printf "1\\n00:00:00,000 --> 00:00:01,500\\nOlá mundo\\n" > "$OF.srt"\n')
+    fake.chmod(0o755)
+    env = {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    src = _video(ws + "/Midia/in.mp4", 2)
+    codigo, texto, erro = rs("minivideo-agentes", "--workspace", ws, "executar", src, "coloque legendas", "-o",
+                             ws + "/Saidas/leg.mp4", "--job-id", "t2", "--confirmar", env=env)
+    assert codigo == 0, erro
+    assert os.path.exists(ws + "/Jobs/t2/legenda.srt") and _sondar(ws + "/Saidas/leg.mp4")["video"]
+    # vídeo mudo: a etapa de áudio é pulada com nota
+    mudo = _video(ws + "/Midia/mudo.mp4", 2, audio=False)
+    codigo, texto, _ = rs("minivideo-agentes", "--workspace", ws, "executar", mudo, "reduza o ruído", "-o",
+                          ws + "/Saidas/o.mp4", "--job-id", "t4", "--confirmar")
+    assert codigo == 0 and "nota: audio: vídeo sem trilha de áudio, etapa ignorada" in texto
+    # etapa indisponível: nada roda
+    codigo, texto, erro = rs("minivideo-agentes", "--workspace", ws, "executar", src, "crie um vídeo de gatos", "-o",
+                             ws + "/Saidas/g.mp4", "--job-id", "t3", "--confirmar")
+    assert codigo == 1 and "Falhou: etapa indisponível: gerador (job t3)" in erro
+    assert "Bloqueado: Gerador de vídeo" in texto
+    # sem --confirmar só explica
+    codigo, texto, _ = rs("minivideo-agentes", "--workspace", ws, "executar", src, "reduza o ruído", "-o", ws + "/x.mp4")
+    assert codigo == 0 and texto.endswith("Use --confirmar para executar.\n") and not os.path.exists(ws + "/x.mp4")
+    # job_id inválido é recusado
+    codigo, _, erro = rs("minivideo-agentes", "--workspace", ws, "executar", src, "reduza o ruído", "-o",
+                         ws + "/y.mp4", "--job-id", "../fora", "--confirmar")
+    assert codigo == 1 and "job_id" in erro
+
+
+def test_agentes_limpar_igual(tmp_path):
+    import time
+    for nome, cmd, alvo in (("rs", rs, "minivideo-agentes"), ("py", py, "minivideo_agents.cli")):
+        ws = str(tmp_path / nome)
+        velho = os.path.join(ws, "Jobs", "esp-velho")
+        os.makedirs(os.path.join(velho, "quadros"))
+        for arq, dados in (("job.json", b"{}"), ("c1.mp4", b"x" * 2048), ("quadros/00001.png", b"p" * 1024),
+                           ("cenas.csv", b"a,b")):
+            with open(os.path.join(velho, arq), "wb") as fh:
+                fh.write(dados)
+        os.makedirs(os.path.join(ws, "Jobs", "esp-novo"))
+        open(os.path.join(ws, "Jobs", "esp-novo", "c1.mp4"), "wb").close()
+        antigo = time.time() - 10 * 86400
+        for raiz, dirs, arquivos in os.walk(velho):
+            for n in dirs + arquivos + [""]:
+                os.utime(os.path.join(raiz, n), (antigo, antigo))
+        a = cmd(alvo, "--workspace", ws, "limpar", "--dias", "7")
+        assert "Nada foi apagado" in a[1] and os.path.exists(os.path.join(velho, "c1.mp4"))
+        b = cmd(alvo, "--workspace", ws, "limpar", "--dias", "7", "--confirmar")
+        assert sorted(os.listdir(velho)) == ["cenas.csv", "job.json"]
+        assert os.path.exists(os.path.join(ws, "Jobs", "esp-novo", "c1.mp4"))
+        if nome == "rs":
+            saida_rs = (a, b)
+        else:
+            assert (a, b) == saida_rs

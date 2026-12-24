@@ -10,6 +10,10 @@ name = "sistema"
 path = "src/lib.rs"
 
 [[bin]]
+name = "minivideo-agentes"
+path = "src/bin/agentes.rs"
+
+[[bin]]
 name = "minivideo-audit"
 path = "src/bin/audit.rs"
 
