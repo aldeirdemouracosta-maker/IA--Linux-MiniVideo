@@ -21,11 +21,12 @@ aceito quando estiver instalado.
 
 | Comando | O que faz |
 |---|---|
-| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt; em Rust (`ui-rs/`), as telas T, C, U, M, A e D ainda em Python |
+| `minivideo-ui` | interface de pastas (Projetos, Midia, Modelos, Saidas, Jobs, Logs), só teclado, com terminal de prompt; em Rust (`ui-rs/`), as telas T, C, U, M e A ainda em Python |
 | `minivideo-agentes` | dispositivos, agentes, `plano`, `executar`, `motores` (matriz CUDA/Vulkan/CPU), `schemas` e `especialistas planejar/editar/reproduzir` |
 | `minivideo-modelos` | catálogo, inventário (formato pelo cabeçalho), organizar, verificar (sha256 com cache), recomendar por hardware, instruções manuais e calibração com `llama-bench`; **nenhum download automático** |
 | `minivideo-guard` | Hardware Safety Guard somente leitura (RX 580 via sysfs; NVIDIA via `nvidia-smi`), em Rust (`guard-rs/`) |
 | `minivideo-audit` | auditoria da máquina, sem root e sem rede |
+| `minivideo-diagnostico`, `minivideo-preparar-disco`, `minivideo-wifi` | relatório do hardware, partição de dados MV_DADOS e Wi-Fi; os quatro em Rust (`sistema-rs/`) |
 | `image/` | camada Buildroot do ISO (defconfig, pacotes, overlay, scripts) |
 
 ## Uso no Linux instalado
@@ -35,6 +36,7 @@ cd ia-linux-minivideo
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[dev]'
 (cd ui-rs && cargo build --release)             # a janela é em Rust
+(cd sistema-rs && cargo build --release)        # auditoria, diagnóstico, disco e Wi-Fi em Rust
 python -m pytest -q
 
 ui-rs/target/release/minivideo-ui              # interface; F1 mostra as teclas

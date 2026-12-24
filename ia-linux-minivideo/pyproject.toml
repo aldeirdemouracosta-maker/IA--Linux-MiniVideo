@@ -13,15 +13,15 @@ dependencies = []
 dev = ["pytest>=7", "pyte>=0.8"]
 
 [project.scripts]
-minivideo-audit = "minivideo_audit.audit:main"
+minivideo-audit-py = "minivideo_audit.audit:main"  # no ISO: sistema-rs (Rust)
 minivideo-agentes = "minivideo_agents.cli:main"
 minivideo-ui-py = "minivideo_ui.app:main"  # janela antiga; a do ISO é ui-rs (Rust)
 minivideo-modelos = "minivideo_modelos.cli:main"
 minivideo-prompts = "minivideo_prompts.cli:main"
 minivideo-atualizar = "minivideo_atualizacoes.cli:main"
-minivideo-diagnostico = "minivideo_diagnostico.relatorio:main"
-minivideo-preparar-disco = "minivideo_disco.preparar:main"
-minivideo-wifi = "minivideo_rede.wifi:main"
+minivideo-diagnostico-py = "minivideo_diagnostico.relatorio:main"
+minivideo-preparar-disco-py = "minivideo_disco.preparar:main"
+minivideo-wifi-py = "minivideo_rede.wifi:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

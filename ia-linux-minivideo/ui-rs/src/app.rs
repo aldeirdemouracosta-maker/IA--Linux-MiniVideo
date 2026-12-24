@@ -600,6 +600,44 @@ impl App {
         self.ver_texto("GPU — somente leitura", &out.join("\n"), None, "");
     }
 
+    /// D: auditoria (minivideo-audit); R gera o relatório completo (minivideo-diagnostico).
+    fn diagnostico(&mut self) {
+        self.msg = format!("Coletando diagnóstico{}", self.ell());
+        self.desenhar();
+        let modelos = self.ws.pasta("Modelos");
+        let texto = match Command::new("minivideo-audit")
+            .args(["--models-dir", &modelos, "--models-dir", "/usr/share/minivideo/modelos"])
+            .stdin(Stdio::null()).stderr(Stdio::null()).output() {
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
+            Ok(o) => format!("minivideo-audit saiu com {}.", o.status),
+            Err(e) => format!("minivideo-audit não executa: {}", e),
+        };
+        let k = self.ver_texto("Diagnóstico", &texto,
+                               Some("R gera relatório completo para enviar (testa GPU e VA-API) · Esc fecha"), "r");
+        self.msg.clear();
+        if k != Tecla::Car('r') {
+            return;
+        }
+        self.msg = format!("Gerando relatório (testes curtos de GPU, VA-API, RIFE e Real-ESRGAN){}", self.ell());
+        self.desenhar();
+        let saida = Command::new("minivideo-diagnostico").args(["--relatorio", "--workspace", &self.ws.raiz])
+            .stdin(Stdio::null()).stderr(Stdio::null()).output();
+        self.msg = match saida {
+            Ok(o) if o.status.success() => {
+                let t = String::from_utf8_lossy(&o.stdout).into_owned();
+                let campo = |p: &str| t.lines().find_map(|l| l.strip_prefix(p)).unwrap_or("").to_string();
+                let arquivo = campo("Relatório: ");
+                let arquivo = arquivo.trim_end_matches(" (e .json)");
+                let nome = arquivo.rsplit('/').next().unwrap_or(arquivo);
+                let falhas = campo("Testes com falha: ");
+                format!("Relatório em Logs/{} · falhas: {}", nome, if falhas == "nenhum" { "nenhuma" } else { &falhas })
+            }
+            Ok(o) => format!("minivideo-diagnostico saiu com {}.", o.status),
+            Err(e) => format!("minivideo-diagnostico não executa: {}", e),
+        };
+        self.b.atualizar();
+    }
+
     fn nova_pasta(&mut self) {
         let rotulo = format!("Nova pasta em {}", self.b.relativo());
         if let Some(nome) = self.perguntar(&rotulo).filter(|n| !n.is_empty()) {
@@ -651,7 +689,7 @@ impl App {
                     'u' => self.tela_python("atualizacoes"),
                     'm' => self.tela_python("modelos"),
                     'g' => self.gpu(),
-                    'd' => self.tela_python("diagnostico"),
+                    'd' => self.diagnostico(),
                     'n' => self.nova_pasta(),
                     's' => {
                         let sh = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());

@@ -1,0 +1,33 @@
+[package]
+name = "minivideo-sistema"
+version = "0.5.0"
+edition = "2021"
+description = "Ferramentas de sistema do IA-Linux MiniVideo: auditoria, diagnóstico, disco de dados e Wi-Fi"
+publish = false
+
+[lib]
+name = "sistema"
+path = "src/lib.rs"
+
+[[bin]]
+name = "minivideo-audit"
+path = "src/bin/audit.rs"
+
+[[bin]]
+name = "minivideo-diagnostico"
+path = "src/bin/diagnostico.rs"
+
+[[bin]]
+name = "minivideo-preparar-disco"
+path = "src/bin/preparar_disco.rs"
+
+[[bin]]
+name = "minivideo-wifi"
+path = "src/bin/wifi.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+codegen-units = 1

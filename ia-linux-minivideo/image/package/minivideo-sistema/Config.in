@@ -1,0 +1,14 @@
+config BR2_PACKAGE_MINIVIDEO_SISTEMA
+	bool "minivideo-sistema"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Ferramentas de sistema do IA-Linux MiniVideo, em Rust (sistema-rs/):
+	  minivideo-audit (auditoria somente leitura), minivideo-diagnostico
+	  (relatório do hardware com testes curtos de GPU e VA-API),
+	  minivideo-preparar-disco (partição MV_DADOS, com as proteções) e
+	  minivideo-wifi (redes e conexão, sem gravar a senha). Sem
+	  dependências externas.
+
+comment "minivideo-sistema precisa de um toolchain com suporte a Rust"
+	depends on !BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS

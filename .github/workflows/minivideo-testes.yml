@@ -53,6 +53,12 @@ jobs:
           cargo test --release
           cargo build --release
           echo "MINIVIDEO_UI_BIN=$PWD/target/release/minivideo-ui" >> "$GITHUB_ENV"
+      - name: Ferramentas de sistema em Rust (testes e binários)
+        working-directory: ia-linux-minivideo/sistema-rs
+        run: |
+          cargo test --release
+          cargo build --release
+          echo "MINIVIDEO_SISTEMA_DIR=$PWD/target/release" >> "$GITHUB_ENV"
       - run: pip install -e '.[dev]'
       - run: python -m pytest -v
 

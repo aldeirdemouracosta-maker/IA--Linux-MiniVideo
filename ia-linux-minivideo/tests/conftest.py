@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -83,5 +84,20 @@ def _binario_da_janela():
     os.environ["MINIVIDEO_UI_BIN"] = os.path.abspath(exe)
 
 
+def _binarios_do_sistema():
+    """Compila sistema-rs (minivideo-audit, -diagnostico, -preparar-disco, -wifi) e põe no PATH,
+    como no ISO: a janela em Rust chama minivideo-audit e minivideo-diagnostico pelo nome."""
+    pasta = os.environ.get("MINIVIDEO_SISTEMA_DIR")
+    if not pasta:
+        raiz = os.path.join(os.path.dirname(__file__), "..", "sistema-rs")
+        pasta = os.path.abspath(os.path.join(raiz, "target", "release"))
+        if shutil.which("cargo"):
+            subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=raiz, check=True)
+    if os.access(os.path.join(pasta, "minivideo-audit"), os.X_OK):
+        os.environ["MINIVIDEO_SISTEMA_DIR"] = pasta
+        os.environ["PATH"] = pasta + os.pathsep + os.environ.get("PATH", "")
+
+
 _binario_do_guard()
 _binario_da_janela()
+_binarios_do_sistema()
