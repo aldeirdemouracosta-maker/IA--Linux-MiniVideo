@@ -353,3 +353,47 @@ def test_tui_atualizacoes_instala_e_reverte_de_verdade(ws_with_video, tmp_path):
             t.close()
     finally:
         srv.httpd.shutdown()
+
+
+@pytest.mark.skipif(os.environ.get("MINIVIDEO_UI_BIN") == "python", reason="sugestões na tecla U: só a janela em Rust")
+def test_tui_atualizacoes_sugestoes(ws_with_video, tmp_path):
+    """Uma ferramenta sugerida (não vem no ISO) aparece como [sug] com a descrição e Enter instala;
+    um modelo sugerido só explica onde baixar."""
+    from test_atualizacoes import SCRIPT_V2, Servidor, _zip
+    srv = Servidor()
+    try:
+        srv.github("o/sd", "master-ff4fdbb", {"sd-master-ff4fdbb-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip":
+                                              _zip({"sd-cli": SCRIPT_V2, "libstable-diffusion.so": b"x"})})
+        srv.rotas["/api/models/o/m"] = {"sha": "0123456789abcdef0123", "lastModified": "2026-09-10"}
+        fontes = tmp_path / "fontes.json"
+        fontes.write_text(json.dumps({"itens": [
+            {"id": "stable-diffusion.cpp", "tipo": "ferramenta", "sugestao": True, "comparar": "tag",
+             "descricao": "Gera vídeo em C/C++ pelo Vulkan", "fonte": {"forja": "github", "repo": "o/sd", "host": srv.url},
+             "arquivo": "^sd-master-[0-9a-f]+-bin-Linux-Ubuntu-[0-9.]+-x86_64-vulkan\\.zip$", "formato": "zip",
+             "binario": "sd-cli", "teste": ["--help"]},
+            {"id": "wan-gguf", "tipo": "modelo", "sugestao": True, "descricao": "pesos do Wan",
+             "fonte": {"forja": "huggingface", "repo": "o/m", "host": srv.url}}]}))
+        t = Tui(ws_with_video.root, cols=140, rows=32, env={"MINIVIDEO_FONTES": str(fontes), "MINIVIDEO_HTTP_LOCAL": "1"})
+        try:
+            t.send("U", 0.8)
+            t.send("V", 1.5)
+            assert t.wait_for("1 novidade(s)")
+            tela = t.text()
+            assert "[sug]  stable-diffusion.cpp" in tela and "sugestão: master-ff4fdbb" in tela
+            assert "sugestão: Gera vídeo em C/C++ pelo Vulkan" in tela
+            t.send(ENTER, 0.6)
+            assert t.wait_for("Instalar stable-diffusion.cpp master-ff4fdbb? (s/N)")
+            t.send("s", 0.2)
+            t.send(ENTER, 1.5)
+            assert t.wait_for("stable-diffusion.cpp master-ff4fdbb ativo")
+            bin_ = os.path.join(ws_with_video.root, "Ferramentas", "stable-diffusion.cpp", "atual", "bin", "sd-cli")
+            assert os.access(bin_, os.X_OK)
+            assert os.path.exists(os.path.join(os.path.dirname(os.path.realpath(bin_)), "libstable-diffusion.so"))
+            t.send(DOWN, 0.4)
+            t.send(ENTER, 0.8)
+            assert t.wait_for("fora do catálogo da tecla M")
+            t.send(ESC, 0.8)
+        finally:
+            t.close()
+    finally:
+        srv.httpd.shutdown()

@@ -458,6 +458,14 @@ fn uma(cli: &Cliente, raiz: &str, item: &Valor) -> Valor {
     let mut linha = o(vec![("id", t(s(item, "id"))), ("tipo", t(s(item, "tipo"))), ("forja", t(s(&fonte, "forja"))),
                            ("repo", t(s(&fonte, "repo"))), ("instalada", opt(atual.clone())), ("disponivel", Valor::Nulo),
                            ("novo", Valor::Bool(false)), ("pagina", t("")), ("data", t("")), ("arquivo", Valor::Nulo), ("erro", Valor::Nulo)]);
+    for chave in ["sugestao", "descricao"] {
+        // repositório sugerido, que não vem no ISO
+        match item.get(chave) {
+            None | Some(Valor::Nulo) | Some(Valor::Bool(false)) => {}
+            Some(Valor::Texto(x)) if x.is_empty() => {}
+            Some(v) => linha.set(chave, v.clone()),
+        }
+    }
     let l = match consultar(cli, &fonte) {
         Ok(l) => l,
         Err(e) => {
@@ -473,7 +481,8 @@ fn uma(cli: &Cliente, raiz: &str, item: &Valor) -> Valor {
     let instalada_data = item.get("instalada_data").and_then(Valor::texto).unwrap_or("");
     let novo = match &atual {
         None => false,
-        Some(a) if s(&fonte, "forja") == "huggingface" => *a != l.versao,
+        // commit do HF ou tag sem ordem (master-<commit>): o "latest" da plataforma é o mais novo
+        Some(a) if s(&fonte, "forja") == "huggingface" || s(item, "comparar") == "tag" => *a != l.versao,
         Some(a) if esquema_de(a) != esquema_de(&l.versao) && Some(a.as_str()) == instalada_item && !instalada_data.is_empty()
                    && !l.data.is_empty() => {
             // Numerações diferentes (ex.: llama.cpp b8117 no ISO, lançamentos v1.2.0 hoje): compara a data.
@@ -492,6 +501,9 @@ fn uma(cli: &Cliente, raiz: &str, item: &Valor) -> Valor {
                         linha.set(chave, o(vec![("nome", t(&x.nome)), ("url", t(&x.url)), ("tamanho", x.tamanho.map_or(Valor::Nulo, Valor::Num))]));
                     }
                 }
+            }
+            if item.get("sugestao") == Some(&Valor::Bool(true)) && atual.is_none() && s(item, "tipo") == "ferramenta" {
+                linha.set("novo", Valor::Bool(true)); // sugestão ainda não instalada: Enter instala
             }
         }
         None if ["ferramenta", "sistema"].contains(&s(item, "tipo")) => {
@@ -552,11 +564,15 @@ pub fn linhas_indice(doc: &Valor) -> Vec<String> {
         }
         let novo = it.get("novo") == Some(&Valor::Bool(true));
         let inst = txt(it.get("instalada"));
-        let seta = if novo {
+        let sugestao = it.get("sugestao") == Some(&Valor::Bool(true)) && inst.is_none();
+        let seta = if sugestao {
+            format!("sugestão: {}", disp.clone().unwrap_or_else(|| "None".into()))
+        } else if novo {
             format!("{} -> {}", inst.unwrap_or_else(|| "?".into()), disp.unwrap_or_else(|| "None".into()))
         } else {
             inst.or(disp).unwrap_or_else(|| "None".into())
         };
+        let marca = if sugestao { "[sug] " } else if novo { "[novo]" } else { "[ok]  " };
         let mut extra = String::new();
         if let Some(a) = it.get("arquivo").filter(|a| matches!(a, Valor::Obj(_))) {
             extra = if txt(a.get("sha256")).is_some() { " · sha256 publicado".into() } else { " · SEM sha256 publicado".into() };
@@ -564,7 +580,7 @@ pub fn linhas_indice(doc: &Valor) -> Vec<String> {
         if let Some(e) = erro {
             extra.push_str(&format!(" · {}", e));
         }
-        out.push(format!("{} {:<24} {:<24} {:<10} {}{}", if novo { "[novo]" } else { "[ok]  " }, s(it, "id"), seta, s(it, "tipo"),
+        out.push(format!("{} {:<24} {:<24} {:<10} {}{}", marca, s(it, "id"), seta, s(it, "tipo"),
                          s(it, "forja"), extra));
     }
     out
@@ -711,6 +727,11 @@ pub fn aplicar(raiz: &str, item: &Valor, linha: &Valor, aceitar_sem_hash: bool) 
     let tipo = s(item, "tipo");
     if tipo == "sistema" {
         return baixar_iso(raiz, item, linha, aceitar_sem_hash);
+    }
+    if tipo == "modelo" && item.get("sugestao") == Some(&Valor::Bool(true)) {
+        let repo = item.get("fonte").map(|f| s(f, "repo").to_string()).unwrap_or_default();
+        return Err(format!("sugestão de modelo, ainda fora do catálogo da tecla M: baixe à mão de https://huggingface.co/{} para \
+                            Modelos/ (nada é baixado sozinho)", repo));
     }
     if tipo != "ferramenta" {
         return Err(match tipo {

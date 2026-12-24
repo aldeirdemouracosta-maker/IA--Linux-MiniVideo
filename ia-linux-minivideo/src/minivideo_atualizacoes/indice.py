@@ -81,13 +81,17 @@ def _uma(cli: forjas.Cliente, ws_root: str, item: Dict) -> Dict:
     linha = {"id": item["id"], "tipo": item["tipo"], "forja": item["fonte"]["forja"],
              "repo": item["fonte"]["repo"], "instalada": atual, "disponivel": None, "novo": False,
              "pagina": "", "data": "", "arquivo": None, "erro": None}
+    for chave in ("sugestao", "descricao"):  # repositório sugerido, que não vem no ISO
+        if item.get(chave):
+            linha[chave] = item[chave]
     try:
         lanc = forjas.consultar(cli, item["fonte"])
     except (forjas.ErroFonte, KeyError) as exc:
         linha["erro"] = str(exc)
         return linha
     linha.update(disponivel=lanc.versao, pagina=lanc.pagina, data=lanc.data, notas=lanc.notas[:2000])
-    if item["fonte"]["forja"] == "huggingface":
+    if item["fonte"]["forja"] == "huggingface" or item.get("comparar") == "tag":
+        # commit do HF ou tag sem ordem (master-<commit>): o "latest" da plataforma é o mais novo
         linha["novo"] = bool(atual) and atual != lanc.versao
     elif atual and forjas.esquema(atual) != forjas.esquema(lanc.versao) and atual == item.get("instalada") \
             and item.get("instalada_data") and lanc.data:
@@ -103,6 +107,8 @@ def _uma(cli: forjas.Cliente, ws_root: str, item: Dict) -> Dict:
             achado = next((a for a in lanc.arquivos if nome and a.nome == nome), None)
             if achado:
                 linha[chave] = {"nome": achado.nome, "url": achado.url, "tamanho": achado.tamanho}
+        if item.get("sugestao") and not atual and item["tipo"] == "ferramenta":
+            linha["novo"] = True  # sugestão ainda não instalada: Enter instala
     elif item["tipo"] in ("ferramenta", "sistema"):
         # Sem arquivo instalável não há o que atualizar (ex.: Real-ESRGAN v0.3.0 só traz a
         # biblioteca Python; o binário ncnn está no v0.2.5.0): mostra o motivo, mas não marca "novo".

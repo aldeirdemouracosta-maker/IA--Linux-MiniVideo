@@ -1,6 +1,6 @@
 {
   "formato": "minivideo-fontes/1",
-  "nota": "Repositórios acompanhados. 'instalada' é a versão que vem no ISO. tipo: ferramenta (pode ser atualizada na partição MV_DADOS), compilado (entra só com um ISO novo), modelo (só avisa; baixar com minivideo-modelos), sistema (baixa o ISO novo para Saidas/, com assinatura e sha256 conferidos; gravar com dd). Fontes extras: Ferramentas/_atualizacoes/fontes.json no mesmo formato.",
+  "nota": "Repositórios acompanhados. 'instalada' é a versão que vem no ISO. tipo: ferramenta (pode ser atualizada na partição MV_DADOS), compilado (entra só com um ISO novo), modelo (só avisa; baixar com minivideo-modelos), sistema (baixa o ISO novo para Saidas/, com assinatura e sha256 conferidos; gravar com dd). Fontes extras: Ferramentas/_atualizacoes/fontes.json no mesmo formato. 'sugestao': repositório que não vem no ISO, mostrado como [sug] na tecla U (ferramenta: Enter instala; modelo: só aponta a página). 'comparar': 'tag' quando a versão não tem ordem (ex.: master-<commit>).",
   "itens": [
     {
       "id": "sistema (ISO)",
@@ -118,6 +118,72 @@
       "fonte": {
         "forja": "huggingface",
         "repo": "Wan-AI/Wan2.2-TI2V-5B"
+      },
+      "licenca": "Apache-2.0"
+    },
+    {
+      "id": "stable-diffusion.cpp",
+      "tipo": "ferramenta",
+      "sugestao": true,
+      "comparar": "tag",
+      "descricao": "Gera vídeo em C/C++ pelo Vulkan (sem Python): Wan2.1/Wan2.2 (TI2V 5B, FastWan de 3 passos), VACE e LTX-2.3. Na RX 580 (8 GB): --offload-to-cpu e --vae-tiling. Não testado nesta máquina.",
+      "fonte": {
+        "forja": "github",
+        "repo": "leejet/stable-diffusion.cpp"
+      },
+      "arquivo": "^sd-master-[0-9a-f]+-bin-Linux-Ubuntu-[0-9.]+-x86_64-vulkan\\.zip$",
+      "formato": "zip",
+      "binario": "sd-cli",
+      "teste": [
+        "--help"
+      ],
+      "requer": {
+        "glibc": "2.39",
+        "vulkan": true
+      },
+      "licenca": "MIT"
+    },
+    {
+      "id": "wan2.2-ti2v-5b-gguf",
+      "tipo": "modelo",
+      "sugestao": true,
+      "descricao": "Wan2.2 TI2V 5B quantizado (GGUF) para o stable-diffusion.cpp: texto/imagem -> vídeo. Q4_K_M é o mais leve que ainda vale a pena; usar com wan2.2_vae e umt5-xxl.",
+      "fonte": {
+        "forja": "huggingface",
+        "repo": "QuantStack/Wan2.2-TI2V-5B-GGUF"
+      },
+      "licenca": "Apache-2.0"
+    },
+    {
+      "id": "fastwan2.2-ti2v-5b",
+      "tipo": "modelo",
+      "sugestao": true,
+      "descricao": "FastWan2.2 TI2V 5B (destilado): 3 passos em vez de dezenas, o caminho mais rápido para um primeiro teste na RX 580.",
+      "fonte": {
+        "forja": "huggingface",
+        "repo": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"
+      },
+      "licenca": "Apache-2.0"
+    },
+    {
+      "id": "umt5-xxl-gguf",
+      "tipo": "modelo",
+      "sugestao": true,
+      "descricao": "Codificador de texto UMT5-XXL em GGUF, exigido por todos os Wan no stable-diffusion.cpp (--t5xxl).",
+      "fonte": {
+        "forja": "huggingface",
+        "repo": "city96/umt5-xxl-encoder-gguf"
+      },
+      "licenca": "Apache-2.0"
+    },
+    {
+      "id": "wan2.1-vace-1.3b-gguf",
+      "tipo": "modelo",
+      "sugestao": true,
+      "descricao": "Wan2.1 VACE 1.3B em GGUF: edição generativa leve (trocar fundo, remover objetos, vídeo -> vídeo) pelo stable-diffusion.cpp.",
+      "fonte": {
+        "forja": "huggingface",
+        "repo": "calcuis/wan-1.3b-gguf"
       },
       "licenca": "Apache-2.0"
     }

@@ -567,6 +567,9 @@ impl App {
                     let sha = txt(a, "sha256");
                     det.push(format!("arquivo: {} · sha256: {}", txt(a, "nome"), if sha.is_empty() { "não publicado".into() } else { sha }));
                 }
+                if !txt(it, "descricao").is_empty() {
+                    det.push(format!("sugestão: {}", txt(it, "descricao")));
+                }
                 let nota: String = txt(it, "notas").split_whitespace().collect::<Vec<_>>().join(" ").chars().take(w * 2).collect();
                 det.push(format!("notas: {}", ou(nota)));
             }
@@ -623,7 +626,13 @@ impl App {
                     let it = itens[sel].clone();
                     let id = txt(&it, "id");
                     if it.get("novo") != Some(&Valor::Bool(true)) {
-                        aviso = format!("{}: nada novo para instalar.", id);
+                        aviso = if it.get("sugestao") == Some(&Valor::Bool(true)) && txt(&it, "tipo") == "modelo" {
+                            // a recusa explica onde baixar (nada é baixado sozinho)
+                            let e = self.cmd_atualizar(&["aplicar", &id]).2;
+                            e.trim().trim_start_matches("recusado: ").to_string()
+                        } else {
+                            format!("{}: nada novo para instalar.", id)
+                        };
                         continue;
                     }
                     let arquivo = it.get("arquivo").filter(|a| matches!(a, Valor::Obj(_))).cloned();

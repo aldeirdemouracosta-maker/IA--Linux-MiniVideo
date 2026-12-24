@@ -161,6 +161,9 @@ def aplicar(ws_root: str, item: Dict, linha: Dict, cli: Optional[forjas.Cliente]
     cli = cli or forjas.Cliente(timeout=60)
     if item["tipo"] == "sistema":
         return baixar_iso(ws_root, item, linha, cli, aceitar_sem_hash)
+    if item["tipo"] == "modelo" and item.get("sugestao"):
+        raise Recusado(f"sugestão de modelo, ainda fora do catálogo da tecla M: baixe à mão de "
+                       f"https://huggingface.co/{item['fonte']['repo']} para Modelos/ (nada é baixado sozinho)")
     if item["tipo"] != "ferramenta":
         raise Recusado({"compilado": "compilado dentro do ISO: chega com a próxima versão do ISO",
                         "modelo": "modelos não são baixados aqui: use a tecla M (B baixa)"}.get(

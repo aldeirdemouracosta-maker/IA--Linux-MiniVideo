@@ -74,7 +74,9 @@ def historico(ws):
 
 def _plataformas(srv):
     srv.github("o/gh", "v2.0", {"gh-linux": SCRIPT_V2})
-    srv.github("o/llama", "v2.0", {})  # repositório próprio: a mesma URL em paralelo daria 304 conforme a ordem
+    srv.github("o/llama", "v2.0", {})
+    srv.github("o/sd", "master-ff4fdbb", {"sd-master-ff4fdbb-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip": b"z"})
+    srv.github("o/sd2", "master-0a1b2c3", {"sd-master-0a1b2c3-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip": b"z"})  # repositório próprio: a mesma URL em paralelo daria 304 conforme a ordem
     srv.github("o/nd", "1.5.0", {"nd-linux": SCRIPT_V2, "SHA256SUMS": f"{hashlib.sha256(SCRIPT_V2).hexdigest()}  *nd-linux\n".encode()},
                digest=False)
     soma = hashlib.sha256(b"conteudo").hexdigest()
@@ -85,6 +87,7 @@ def _plataformas(srv):
     srv.rotas["/gl/SHA256SUMS"] = f"{soma}  app-linux\n".encode()
     srv.rotas["/api/v1/repos/o/cb/releases/latest"] = {
         "tag_name": "v1.2", "html_url": "p", "assets": [{"name": "x.tar.gz", "browser_download_url": "u", "size": 3}]}
+    srv.rotas["/api/models/o/m2"] = {"sha": "fedcba9876543210fedc", "lastModified": "2026-09-11"}  # URL própria (ETag)
     srv.rotas["/api/models/o/m"] = {"sha": "0123456789abcdef0123", "lastModified": "2026-09-10"}
     srv.rotas["/api/models/o/m/tree/main"] = [
         {"type": "file", "path": "m.gguf", "size": 10, "lfs": {"oid": "f" * 64, "size": 1000}}]
@@ -103,6 +106,14 @@ def _plataformas(srv):
         {"id": "estranha", "tipo": "compilado", "fonte": {"forja": "sourcehut", "repo": "o/x"}},
         {"id": "llama", "tipo": "compilado", "instalada": "b8117", "instalada_data": "2026-02-20",
          "fonte": {"forja": "github", "repo": "o/llama", **h}},
+        {"id": "sd sugerido", "tipo": "ferramenta", "sugestao": True, "comparar": "tag", "descricao": "gera vídeo",
+         "fonte": {"forja": "github", "repo": "o/sd", **h},
+         "arquivo": "^sd-master-[0-9a-f]+-bin-Linux-Ubuntu-[0-9.]+-x86_64-vulkan\\.zip$", "formato": "zip", "binario": "sd-cli"},
+        {"id": "sd por tag", "tipo": "ferramenta", "comparar": "tag", "instalada": "master-ff4fdbb",
+         "fonte": {"forja": "github", "repo": "o/sd2", **h},
+         "arquivo": "^sd-master-[0-9a-f]+-bin-Linux-Ubuntu-[0-9.]+-x86_64-vulkan\\.zip$", "formato": "zip", "binario": "sd-cli"},
+        {"id": "modelo sugerido", "tipo": "modelo", "sugestao": True, "descricao": "pesos GGUF",
+         "fonte": {"forja": "huggingface", "repo": "o/m2", **h}},
     ]
 
 
@@ -131,6 +142,12 @@ def test_verificar_e_listar_iguais_nas_quatro_plataformas(tmp_path, srv):
     linhas = [l for l in sem_data(l1[1]).splitlines() if "sumiu" not in l]
     assert linhas == [l for l in sem_data(l2[1]).splitlines() if "sumiu" not in l]
     assert any(l.startswith("[novo] gh ") for l in linhas) and any("· sha256 publicado" in l for l in linhas)
+    assert any(l.startswith("[sug]  sd sugerido") and "sugestão: master-ff4fdbb" in l for l in linhas), linhas
+    assert any(l.startswith("[novo] sd por tag") and "master-ff4fdbb -> master-0a1b2c3" in l for l in linhas), linhas
+    assert any(l.startswith("[sug]  modelo sugerido") for l in linhas), linhas
+    sug = {i["id"]: i for i in a["itens"]}
+    assert sug["sd sugerido"]["novo"] is True and sug["sd sugerido"]["descricao"] == "gera vídeo"
+    assert sug["modelo sugerido"]["novo"] is False and sug["modelo sugerido"]["sugestao"] is True
     # o Rust lê o índice gravado pelo Python e vice-versa
     assert sem_data(rs(w_py, env, "listar")[1]) == sem_data(py(w_py, env, "listar")[1])
     assert sem_data(py(w_rs, env, "listar")[1]).replace("HTTP 404: Not Found", "") == \
@@ -219,11 +236,18 @@ def _recusas(srv, tmp_path, cenario):
         item = {**item, "tipo": "modelo"}
     if cenario == "versao_ruim":
         srv.github("o/ferr", "2.0;rm", {"ferr-linux": SCRIPT_V2})
+    if cenario == "sug_modelo":
+        srv.rotas["/api/models/o/m"] = {"sha": "0123456789abcdef0123", "lastModified": "2026-09-10"}
+        item = {"id": "mm", "tipo": "modelo", "sugestao": True, "fonte": {"forja": "huggingface", "repo": "o/m", "host": srv.url}}
     if cenario == "sem_arquivo":
         srv.github("o/ferr", "3.0.0", {"ferr-windows.zip": b"x"})
-    if cenario in ("zip", "zip_mau", "zip_link", "zip_sem_bin"):
+    if cenario in ("zip", "zip_mau", "zip_link", "zip_sem_bin", "sug_zip"):
         item = {"id": "zz", "tipo": "ferramenta", "instalada": "1", "fonte": {"forja": "github", "repo": "o/zz", "host": srv.url},
                 "arquivo": r"^zz-.*\.zip$", "formato": "zip", "binario": "zz", "teste": ["-h"]}
+        if cenario == "sug_zip":  # ferramenta sugerida (não vem no ISO): instala pela primeira vez
+            item = {**item, "sugestao": True, "comparar": "tag"}
+            del item["instalada"]
+            cenario = "zip"
         membros = {"zip": {"zz-ubuntu/": b"", "zz-ubuntu/zz": SCRIPT_V2, "zz-ubuntu/modelo.bin": b"m" * 5000},
                    "zip_mau": {"../../fora": b"x", "zz": SCRIPT_V2},
                    "zip_sem_bin": {"outro": SCRIPT_V2}}.get(cenario)
@@ -252,7 +276,7 @@ def _recusas(srv, tmp_path, cenario):
 
 
 @pytest.mark.parametrize("cenario", ["hash_errado", "sem_hash", "sigill", "glibc", "compilado", "modelo", "versao_ruim",
-                                     "sem_arquivo", "zip", "zip_mau", "zip_link", "zip_sem_bin"])
+                                     "sem_arquivo", "zip", "zip_mau", "zip_link", "zip_sem_bin", "sug_zip", "sug_modelo"])
 def test_aplicar_recusas_e_zip_iguais(tmp_path, srv, cenario):
     fontes, depois = _recusas(srv, tmp_path, cenario)
     env = _env(str(tmp_path), fontes)
@@ -272,14 +296,14 @@ def test_aplicar_recusas_e_zip_iguais(tmp_path, srv, cenario):
                      historico(ws) if os.path.exists(os.path.join(ws, "Ferramentas/_atualizacoes/historico.jsonl")) else [],
                      os.listdir(os.path.join(ws, "Ferramentas/_atualizacoes/cache"))
                      if os.path.isdir(os.path.join(ws, "Ferramentas/_atualizacoes/cache")) else [])
-        if cenario == "zip":
+        if cenario in ("zip", "sug_zip"):
             assert os.access(os.path.join(pasta, "atual", "bin", "zz"), os.X_OK)
             assert subprocess.run([os.path.join(pasta, "atual", "bin", "zz")], capture_output=True, text=True).stdout == "ferr 2.0.0\n"
     assert res["rs"] == res["py"], cenario
     esperado = {"hash_errado": "sha256 não confere", "sem_hash": "não publicou sha256", "sigill": "SIGILL", "glibc": "glibc >= 99.0",
                 "compilado": "próxima versão do ISO", "modelo": "tecla M", "versao_ruim": "caracteres inválidos",
                 "sem_arquivo": "sem arquivo para Linux", "zip_mau": "caminho inseguro", "zip_link": "link simbólico",
-                "zip_sem_bin": "zz não está no zip"}.get(cenario)
+                "zip_sem_bin": "zz não está no zip", "sug_modelo": "fora do catálogo da tecla M"}.get(cenario)
     if esperado:
         assert esperado in res["rs"][0][2] and res["rs"][0][0] == 2, res["rs"][0]
     else:

@@ -28,12 +28,15 @@ def linhas_indice(doc: Dict) -> List[str]:
             out.append(f"[erro] {it['id']:<24} {it['forja']}:{it['repo']} — {it['erro']}")
             continue
         seta = f"{it['instalada'] or '?'} -> {it['disponivel']}" if it["novo"] else (it["instalada"] or it["disponivel"])
+        marca = MARCA[bool(it["novo"])]
+        if it.get("sugestao") and not it["instalada"]:
+            marca, seta = "[sug] ", f"sugestão: {it['disponivel']}"
         extra = ""
         if it.get("arquivo"):
             extra = " · sha256 publicado" if it["arquivo"].get("sha256") else " · SEM sha256 publicado"
         if it.get("erro"):
             extra += f" · {it['erro']}"
-        out.append(f"{MARCA[bool(it['novo'])]} {it['id']:<24} {seta:<24} {it['tipo']:<10} {it['forja']}{extra}")
+        out.append(f"{marca} {it['id']:<24} {seta:<24} {it['tipo']:<10} {it['forja']}{extra}")
     return out
 
 
