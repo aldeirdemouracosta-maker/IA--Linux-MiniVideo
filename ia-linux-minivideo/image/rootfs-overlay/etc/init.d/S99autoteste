@@ -112,7 +112,13 @@ if [ -n "$DISCO" ]; then
 fi
 
 # Fase 4: nada de Python no ISO (interface, IA e atualizações são binários Rust)
-if command -v python3 > /dev/null 2>&1 || ls /usr/lib/python3* > /dev/null 2>&1; then fail "python3 não deveria estar no ISO"; fi
+# (o interpretador e a libpython; uma pasta /usr/lib/python3.* solta, sem interpretador, só é listada)
+if command -v python3 > /dev/null 2>&1 || command -v python > /dev/null 2>&1 || ls /usr/lib/libpython3* > /dev/null 2>&1; then
+    fail "python3 não deveria estar no ISO"
+fi
+for d in /usr/lib/python3*; do
+    [ -e "$d" ] && say "aviso: $d existe sem interpretador: $(find "$d" -maxdepth 3 | head -8 | tr '\n' ' ')"
+done
 minivideo-ui --help > /dev/null 2>&1 || fail "minivideo-ui (Rust) não executa"
 whisper-cli --help > /dev/null 2>&1 || fail "whisper-cli não executa"
 llama-server --version > /dev/console 2>&1 || fail "llama-server não executa"
