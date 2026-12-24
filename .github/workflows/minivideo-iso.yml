@@ -27,6 +27,9 @@ on:
       - "ia-linux-minimal/**"
       - "ia-linux-minivideo/image/**"
       - "ia-linux-minivideo/src/**"
+      - "ia-linux-minivideo/ui-rs/**"
+      - "ia-linux-minivideo/sistema-rs/**"
+      - "ia-linux-minivideo/guard-rs/**"
       - ".github/workflows/minivideo-iso.yml"
 
 permissions:
