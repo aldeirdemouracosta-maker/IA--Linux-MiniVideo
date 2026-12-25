@@ -175,8 +175,9 @@ ou mais nova; liga F16C, RDRND e FSGSBASE; **não** roda no E5 v1).
 - O Buildroot não oferece OpenBLAS para ivybridge, então essa variante fica
   sem ele.
 - A padrão (corei7-avx) tem OpenBLAS e não tem F16C.
-- Qual é mais rápida no seu E5-2630L v2: medir com
-  `minivideo-modelos calibrar <gguf>` nas duas.
+- No E5 v2 a ivybridge é a recomendada: em máquina de nuvem a transcrição na
+  CPU ficou cerca de 2,7x mais rápida e o Qwen3 cerca de 10 a 25% (ver
+  `docs/F16C.md`; repetir na própria máquina com `image/scripts/medir-f16c.sh`).
 - Na CI: "Run workflow" → variante.
 
 `scripts/validar-config.sh` compara cada linha do defconfig com o `.config`

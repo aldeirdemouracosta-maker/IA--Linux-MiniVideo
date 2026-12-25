@@ -68,4 +68,42 @@ mkdir -p "${TARGET_DIR}/data"
 ARCH=$(sed -n 's/^BR2_GCC_TARGET_ARCH="\(.*\)"/\1/p' "${BR2_CONFIG}")
 sed -i '/^CPU=/d' "${TARGET_DIR}/etc/minivideo-release"
 echo "CPU=\"${ARCH}\"" >> "${TARGET_DIR}/etc/minivideo-release"
+# Instruções de CPU do ggml (whisper.cpp, llama.cpp), conferidas no código de máquina:
+# - nenhuma variante pode ter FMA ou AVX2 (o Xeon E5 v1/v2 não tem: seria SIGILL);
+# - a padrão (corei7-avx) não pode ter F16C (o E5 v1 não tem);
+# - a ivybridge tem que ter F16C: é o ganho dela (fase 5: números medidos em docs/F16C.md).
+OD=$(ls "${HOST_DIR}"/bin/*-buildroot-linux-*-objdump 2>/dev/null | head -1)
+OD=${OD:-objdump}
+GGML_CPU=0
+for f in "${TARGET_DIR}"/usr/lib/libggml*.so* "${TARGET_DIR}"/usr/lib/libwhisper*.so* "${TARGET_DIR}"/usr/lib/libllama*.so* \
+         "${TARGET_DIR}"/usr/bin/whisper-cli "${TARGET_DIR}"/usr/bin/llama-server; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    d=$("$OD" -d --no-show-raw-insn "$f")
+    f16c=$(printf '%s\n' "$d" | grep -cE '\svcvt(ph2ps|ps2ph)\s' || true)
+    fma=$(printf '%s\n' "$d" | grep -cE '\svfn?m(add|sub)[a-z0-9]*\s' || true)
+    avx2=$(printf '%s\n' "$d" | grep -E '\s(vpbroadcast[bwdq]|vperm[dq]|vperm2i128|vinserti128|vextracti128|vpgather[a-z]*|vpmaskmov[dq]|vps[lr]lv[dq]|vpsravd)\s|\svp[a-z0-9]+\s.*%ymm' \
+        | grep -cvE '\s(vptest|vpermil[a-z]*|vperm2f128)\s' || true)
+    echo "post-build: ${f#"${TARGET_DIR}"}: F16C=${f16c} FMA=${fma} AVX2=${avx2}"
+    if [ "$fma" -gt 0 ] || [ "$avx2" -gt 0 ]; then
+        echo "post-build: ${f#"${TARGET_DIR}"} usa FMA/AVX2, que o Xeon E5 v1/v2 não tem" >&2
+        exit 1
+    fi
+    if [ "$ARCH" = corei7-avx ] && [ "$f16c" -gt 0 ]; then
+        echo "post-build: ${f#"${TARGET_DIR}"} usa F16C na variante padrão (o Xeon E5 v1 não tem)" >&2
+        exit 1
+    fi
+    case "$f" in
+        */libggml-cpu*)
+            GGML_CPU=$((GGML_CPU + 1))
+            if [ "$ARCH" = ivybridge ] && [ "$f16c" -eq 0 ]; then
+                echo "post-build: ${f#"${TARGET_DIR}"} sem F16C na variante ivybridge (o ganho da variante sumiu)" >&2
+                exit 1
+            fi ;;
+    esac
+done
+# whisper.cpp (libggml-cpu.so.1) e llama.cpp (libggml-cpu.so.0) têm cada um o seu
+if [ "$GGML_CPU" -eq 0 ]; then
+    echo "post-build: nenhum libggml-cpu para conferir" >&2
+    exit 1
+fi
 echo "post-build: rootfs do IA-Linux MiniVideo conferido"
