@@ -19,7 +19,7 @@ use crate::sha256;
 use std::fs;
 use std::process::{Command, Stdio};
 
-pub const VERSAO: &str = "0.4.0";
+pub const VERSAO: &str = "0.5.0";
 
 fn o(pares: Vec<(&str, Valor)>) -> Valor {
     Valor::Obj(pares.into_iter().map(|(k, v)| (k.to_string(), v)).collect())

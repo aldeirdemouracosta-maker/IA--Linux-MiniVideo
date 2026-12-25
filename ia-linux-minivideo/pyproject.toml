@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ia-linux-minivideo-tools"
-version = "0.4.0"
+version = "0.5.0"
 description = "IA-Linux MiniVideo: agentes locais de vídeo, interface de pastas, auditoria e Hardware Safety Guard"
 requires-python = ">=3.9"
 dependencies = []
