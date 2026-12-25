@@ -128,9 +128,9 @@ done
 minivideo-ui --help > /dev/null 2>&1 || fail "minivideo-ui (Rust) não executa"
 whisper-cli --help > /dev/null 2>&1 || fail "whisper-cli não executa"
 # Fase 5: o ggml tem F16C só na variante ivybridge (o llama-server mostra os recursos da CPU
-# antes de abrir o modelo; o arquivo inexistente só faz ele parar logo depois)
+# antes de abrir o modelo; o arquivo inexistente faz ele sair logo depois. O ISO não tem "timeout")
 CPU_VAR=$(sed -n 's/^CPU="\(.*\)"/\1/p' /etc/minivideo-release)
-SI=$(timeout 60 llama-server -m /nao-existe.gguf --port 18089 2>&1 | grep -m1 "system_info" || true)
+SI=$(llama-server -m /nao-existe.gguf --port 18089 2>&1 | grep -m1 "system_info" || true)
 say "ggml ($CPU_VAR): $SI"
 echo "$SI" | grep -q "AVX = 1" || fail "llama-server não mostrou os recursos da CPU"
 case "$CPU_VAR" in
