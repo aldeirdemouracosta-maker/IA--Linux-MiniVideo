@@ -109,3 +109,8 @@ CONFIG_SENSORS_K10TEMP=y
 # NVIDIA/CUDA: o driver (módulos abertos da NVIDIA) é externo e carregado
 # como módulo; nouveau fica desligado para não disputar a GPU.
 # CONFIG_DRM_NOUVEAU is not set
+
+# Ventoy (ISO copiado como arquivo para o pendrive): os programas que ele põe na
+# partida são de 32 bits; sem isto o kernel para em "No working init found".
+CONFIG_IA32_EMULATION=y
+CONFIG_COMPAT_32BIT_TIME=y

@@ -62,7 +62,10 @@ def discos(lsblk: Dict) -> List[Dict]:
             motivos.append("somente leitura")
         if int(d.get("size") or 0) < MINIMO_GIB * 1024 ** 3:
             motivos.append(f"menor que {MINIMO_GIB} GiB")
-        if "MINIVIDEO" in rot or "iso9660" in rot or "/" in montado:
+        # /live/...: o ISO rodando de um arquivo (Ventoy); VTOYEFI: pendrive Ventoy
+        if "VTOYEFI" in rot:
+            motivos.append("é um pendrive Ventoy")
+        if "MINIVIDEO" in rot or "iso9660" in rot or any(m == "/" or m.startswith("/live/") for m in montado):
             motivos.append("é o disco de onde o sistema deu boot")
         elif montado:
             motivos.append("tem partição montada: " + ", ".join(montado))

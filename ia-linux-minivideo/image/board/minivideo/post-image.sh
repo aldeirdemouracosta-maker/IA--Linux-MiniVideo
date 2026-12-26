@@ -49,6 +49,9 @@ done
 
 # ---- sistema em squashfs + initramfs mínimo ----
 SQ="$BINARIES_DIR/rootfs.squashfs"
+# marca do ISO (arquivo-marca do GRUB e /build.id do initramfs): muda a cada sistema
+MARCA="IA-Linux MiniVideo"
+[ -f "$SQ" ] && MARCA="$MARCA $(sha256sum "$SQ" | cut -c1-32)"
 if [ -f "$SQ" ]; then
     TARGET_DIR=${TARGET_DIR:?TARGET_DIR não definido}
     READELF=$(ls "${HOST_DIR:-/nonexistent}"/bin/*-linux-gnu-readelf 2>/dev/null | head -1)
@@ -56,7 +59,7 @@ if [ -f "$SQ" ]; then
     M="$BINARIES_DIR/initrd-live"
     rm -rf "$M"
     mkdir -p "$M/bin" "$M/dev" "$M/proc" "$M/sys" "$M/lib" "$M/newroot" \
-             "$M/mnt/iso" "$M/mnt/sq" "$M/mnt/rw" "$M/mnt/ram"
+             "$M/mnt/iso" "$M/mnt/sq" "$M/mnt/rw" "$M/mnt/ram" "$M/mnt/disco"
     ln -s lib "$M/lib64"
     cp -L "$TARGET_DIR/bin/busybox" "$M/bin/busybox"
     # bibliotecas do busybox (glibc), resolvidas pelo DT_NEEDED de forma recursiva
@@ -80,6 +83,7 @@ if [ -f "$SQ" ]; then
     # é liberado da RAM no switch_root
     [ -d "$TARGET_DIR/lib/firmware" ] && cp -a "$TARGET_DIR/lib/firmware" "$M/lib/"
     install -m 0755 "$BOARD_DIR/live-init" "$M/init"
+    echo "$MARCA" > "$M/build.id"
     ( cd "$M" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet ) | gzip -9 > "$BINARIES_DIR/initrd-live.img"
     rm -rf "$M"
 fi
@@ -90,7 +94,7 @@ dd if="$ISO" of="$BINARIES_DIR/mbr-isohybrid.bin" bs=432 count=1 2>/dev/null
 
 # GRUB EFI: o menu fica no ISO; a marca permite ao GRUB achar o ISO9660.
 install -D -m 0644 "$BOARD_DIR/grub-uefi.cfg" "$T/boot/grub/grub.cfg"
-echo "IA-Linux MiniVideo" > "$T/boot/minivideo-uefi.id"
+echo "$MARCA" > "$T/boot/minivideo-uefi.id"
 install -D -m 0644 "$EFI" "$T/EFI/BOOT/BOOTX64.EFI"
 if [ -f "$SQ" ]; then
     install -D -m 0644 "$SQ" "$T/live/rootfs.squashfs"

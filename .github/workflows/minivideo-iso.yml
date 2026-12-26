@@ -183,6 +183,23 @@ jobs:
           "$S" "$ISO" disco "$MINIVIDEO_WORK/uefi-disco.log"
           "$S" "$ISO" cd "$MINIVIDEO_WORK/uefi-cd.log"
 
+      - name: Carregar tudo na RAM (minivideo.toram=1)
+        run: |
+          ACCEL=""; [ -w /dev/kvm ] && ACCEL="-enable-kvm"
+          timeout 600 qemu-system-x86_64 $ACCEL -m 6G -cpu "$QEMU_CPU" -display none -no-reboot \
+            -kernel "$IMG/bzImage" -initrd "$IMG/initrd-live.img" -cdrom "$ISO" \
+            -append "console=ttyS0 minivideo.toram=1 minivideo.modo=terminal" \
+            -serial "file:$MINIVIDEO_WORK/toram.log" || true
+          grep -a "minivideo-live:" "$MINIVIDEO_WORK/toram.log"
+          grep -a -q "minivideo-live: raiz" "$MINIVIDEO_WORK/toram.log"
+
+      # Ventoy de verdade numa imagem de disco: o ISO vai como arquivo na partição exFAT
+      - name: Boot por um pendrive Ventoy (ISO copiado como arquivo)
+        env:
+          MEM: 6G
+        run: |
+          ia-linux-minivideo/image/scripts/testar-ventoy.sh "$ISO" "$MINIVIDEO_WORK/uefi-ventoy.log"
+
       # O artefato só abre com login; o log do job dá para ler de qualquer lugar.
       # Fim dos logs UEFI (sem códigos de terminal) e as capturas de tela em base64.
       - name: Diagnóstico no log (UEFI e capturas)

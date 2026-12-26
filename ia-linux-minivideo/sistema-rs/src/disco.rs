@@ -142,7 +142,12 @@ pub fn discos(lsblk: &Valor) -> Vec<Disco> {
         if bytes(d) < MINIMO_GIB * GIB {
             motivos.push(format!("menor que {} GiB", MINIMO_GIB as i64));
         }
-        if rot.iter().any(|r| r == "MINIVIDEO" || r == "iso9660") || montado.iter().any(|m| m == "/") {
+        // /live/...: o ISO rodando de um arquivo (Ventoy); VTOYEFI: pendrive Ventoy
+        if rot.iter().any(|r| r == "VTOYEFI") {
+            motivos.push("é um pendrive Ventoy".into());
+        }
+        if rot.iter().any(|r| r == "MINIVIDEO" || r == "iso9660")
+            || montado.iter().any(|m| m == "/" || m.starts_with("/live/")) {
             motivos.push("é o disco de onde o sistema deu boot".into());
         } else if !montado.is_empty() {
             motivos.push(format!("tem partição montada: {}", montado.join(", ")));
@@ -429,6 +434,19 @@ mod testes {
         assert!(d("sdc").unwrap().recusa[0].contains("menor que 8 GiB"));
         assert_eq!(particao("/dev/nvme0n1"), "/dev/nvme0n1p1");
         assert_eq!(particao("/dev/sda"), "/dev/sda1");
+    }
+
+    #[test]
+    fn recusa_pendrive_ventoy_e_disco_do_arquivo_iso() {
+        let v = json::ler(&format!(r#"{{"blockdevices":[
+          {{"name":"sdd","size":{g},"type":"disk","rm":true,"children":[
+            {{"name":"sdd1","size":{g},"type":"part","label":"Ventoy","fstype":"exfat","mountpoints":[null]}},
+            {{"name":"sdd2","size":33554432,"type":"part","label":"VTOYEFI","fstype":"vfat","mountpoints":[null]}}]}},
+          {{"name":"sde","size":{g},"type":"disk","children":[
+            {{"name":"sde1","size":{g},"type":"part","fstype":"ntfs","mountpoints":["/live/disco"]}}]}}]}}"#, g = 32 * G)).unwrap();
+        let l = discos(&v);
+        assert_eq!(l[0].recusa, ["é um pendrive Ventoy"]);
+        assert_eq!(l[1].recusa, ["é o disco de onde o sistema deu boot"]);
     }
 
     #[test]

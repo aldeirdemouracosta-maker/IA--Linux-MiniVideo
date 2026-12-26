@@ -1,7 +1,8 @@
 #!/bin/busybox sh
 # /init do initramfs mínimo do IA-Linux MiniVideo.
 #
-# Acha o ISO (CD, pendrive, disco), monta live/rootfs.squashfs (somente
+# Acha o ISO (CD, pendrive, disco, ou o arquivo .iso copiado para um pendrive
+# Ventoy ou outra partição), monta live/rootfs.squashfs (somente
 # leitura, comprimido) com uma camada de escrita na RAM (overlay em tmpfs) e
 # passa o controle ao sistema com switch_root. O conteúdo deste initramfs
 # (firmware incluído) é apagado no switch_root: a RAM volta a ficar livre.
@@ -23,11 +24,20 @@ socorro() {
 TORAM=0
 grep -q "minivideo.toram=1" /proc/cmdline && TORAM=1
 
+# O que está montado em /mnt/iso é o ISO deste boot? /build.id (deste initramfs)
+# é igual ao do ISO de onde ele saiu: com várias versões ou variantes no mesmo
+# pendrive, nunca mistura o kernel de uma com o sistema de outra.
+conferir() {
+    [ -f /mnt/iso/live/rootfs.squashfs ] && [ -f /mnt/iso/boot/minivideo-uefi.id ] || return 1
+    [ ! -f /build.id ] || cmp -s /build.id /mnt/iso/boot/minivideo-uefi.id
+}
+
+# CD ou pendrive gravado direto
 achar() {
     for d in /dev/sr* /dev/sd* /dev/vd* /dev/nvme*n* /dev/mmcblk*; do
         [ -b "$d" ] || continue
         mount -t iso9660 -o ro "$d" /mnt/iso 2>/dev/null || continue
-        if [ -f /mnt/iso/live/rootfs.squashfs ] && [ -f /mnt/iso/boot/minivideo-uefi.id ]; then
+        if conferir; then
             ISO_DEV="$d"
             return 0
         fi
@@ -36,9 +46,35 @@ achar() {
     return 1
 }
 
+# O ISO como arquivo dentro de uma partição (Ventoy): só leitura, até 3 pastas
+achar_arquivo() {
+    for d in /dev/sd* /dev/vd* /dev/nvme*n* /dev/mmcblk*; do
+        [ -b "$d" ] || continue
+        for fs in exfat ntfs3 vfat ext4; do
+            op=ro
+            [ "$fs" = ext4 ] && op=ro,noload
+            mount -t "$fs" -o "$op" "$d" /mnt/disco 2>/dev/null || continue
+            find /mnt/disco -maxdepth 4 -type f -iname '*.iso' > /isos 2>/dev/null
+            while IFS= read -r f; do
+                mount -t iso9660 -o ro,loop "$f" /mnt/iso 2>/dev/null || continue
+                if conferir; then
+                    ISO_DEV="$d (arquivo ${f#/mnt/disco/})"
+                    EM_ARQUIVO=1
+                    return 0
+                fi
+                umount /mnt/iso
+            done < /isos
+            umount /mnt/disco
+            break
+        done
+    done
+    return 1
+}
+
 ISO_DEV=""
+EM_ARQUIVO=0
 i=0
-until achar; do  # pendrive USB pode levar alguns segundos para aparecer
+until achar || { [ "$i" -ge 3 ] && achar_arquivo; }; do  # pendrive USB pode levar alguns segundos para aparecer
     i=$((i + 1))
     [ "$i" -ge 30 ] && break
     sleep 1
@@ -48,11 +84,12 @@ msg "sistema encontrado em $ISO_DEV"
 
 SQ=/mnt/iso/live/rootfs.squashfs
 if [ "$TORAM" = 1 ]; then
-    kib=$(( $(stat -c %s "$SQ") / 1024 + 65536 ))
+    kib=$(( $(du -k "$SQ" | cut -f1) + 65536 ))  # o initramfs não tem "stat"
     mount -t tmpfs -o size=${kib}k,mode=0755 tmpfs /mnt/ram || socorro "sem RAM para minivideo.toram"
     msg "copiando o sistema para a RAM ($((kib / 1024)) MiB)"
     cp "$SQ" /mnt/ram/rootfs.squashfs || socorro "cópia para a RAM falhou"
     umount /mnt/iso
+    [ "$EM_ARQUIVO" = 1 ] && umount /mnt/disco
     SQ=/mnt/ram/rootfs.squashfs
 fi
 
@@ -63,10 +100,16 @@ mount -t overlay overlay -o lowerdir=/mnt/sq,upperdir=/mnt/rw/upper,workdir=/mnt
     || socorro "overlay falhou"
 
 # pontos de montagem ficam visíveis no sistema em /live (fora de /run, que o fstab cobre com tmpfs)
-mkdir -p /newroot/live/iso /newroot/live/ram /newroot/live/sq /newroot/live/rw
+mkdir -p /newroot/live/disco /newroot/live/iso /newroot/live/ram /newroot/live/sq /newroot/live/rw
 mount --move /mnt/sq /newroot/live/sq
 mount --move /mnt/rw /newroot/live/rw
-if [ "$TORAM" = 1 ]; then mount --move /mnt/ram /newroot/live/ram; else mount --move /mnt/iso /newroot/live/iso; fi
+if [ "$TORAM" = 1 ]; then
+    mount --move /mnt/ram /newroot/live/ram
+else
+    mount --move /mnt/iso /newroot/live/iso
+    # a partição que guarda o arquivo fica montada (e por isso protegida pelo preparar-disco)
+    [ "$EM_ARQUIVO" = 1 ] && mount --move /mnt/disco /newroot/live/disco
+fi
 msg "raiz: squashfs + overlay em RAM; iniciando o sistema"
 umount /proc /sys
 mount --move /dev /newroot/dev

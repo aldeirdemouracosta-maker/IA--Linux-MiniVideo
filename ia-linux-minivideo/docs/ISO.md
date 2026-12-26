@@ -154,6 +154,19 @@ Prévia gerada fora do ISO (Xvfb + Fluxbox/PCManFM/xterm do Ubuntu) com os mesmo
 arquivos de sessão do ISO; o cursor foi desenhado depois. A captura do ISO real
 sai da CI (`tela-150.png` no artefato).
 
+## Pendrive Ventoy
+
+Copie o `.iso` para o pendrive como um arquivo comum (até três pastas de
+profundidade) e escolha-o no menu do Ventoy, em "Boot in normal mode". A partir
+da **0.5.1**; a 0.5.0 e anteriores não dão boot no Ventoy. O `live-init` procura
+o arquivo nas partições exFAT, NTFS, FAT32 e ext4, monta só para leitura e
+confere que é o mesmo ISO do kernel que subiu. O preparar-disco recusa o
+pendrive Ventoy. O kernel precisa de suporte a 32 bits (`IA32_EMULATION`),
+porque o Ventoy põe programas de 32 bits na partida.
+
+Conferido em QEMU com o Ventoy 1.1.19 (BIOS e UEFI, partição exFAT, USB); o CI
+repete o caso UEFI. Não foi testado em máquina real nem com Secure Boot.
+
 ## Como compilar
 
 Pré-requisitos no host (Debian/Ubuntu):
